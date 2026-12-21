@@ -1,4 +1,4 @@
-[22.12.2026 1:31] Nastya: let token = sessionStorage.getItem('sd_token')  null;
+let token = sessionStorage.getItem('sd_token')  null;
 let userName = sessionStorage.getItem('sd_name')  null;
 let orders = [];
 
