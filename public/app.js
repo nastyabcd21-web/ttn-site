@@ -116,7 +116,7 @@ function sortedOrders() {
   const sortBy = document.getElementById('sortBy').value;
   const filterText = document.getElementById('filterText').value.trim().toLowerCase();
   const filterCarrier = document.getElementById('filterCarrier').value;
-[22.12.2026 1:31] Nastya: let list = orders.slice();
+ let list = orders.slice();
   if (filterCarrier) list = list.filter((o) => (o.carrierKey  o.carrier) === filterCarrier);
   if (filterText) {
     list = list.filter((o) => {
@@ -195,7 +195,7 @@ function renderOrders() {
 function getSelectedIds() {
   return Array.from(document.querySelectorAll('.order-check:checked')).map((el) => el.dataset.id);
 }
-[22.12.2026 1:31] Nastya: async function printSelectedTtn() {
+ async function printSelectedTtn() {
   const ids = getSelectedIds();
   if (!ids.length) { alert('Виберіть хоча б одне замовлення.'); return; }
   const format = document.getElementById('printFormat').value;
@@ -283,7 +283,7 @@ async function openWarrantyModal() {
     if (!products.length) {
       listEl.innerHTML = '<p style="color:#888;">Товарів поки немає — спочатку завантажте замовлення.</p>';
       return;
-[22.12.2026 1:31] Nastya: }
+ }
     listEl.innerHTML = products.map((p, idx) => (
       '<label class="product-row-item">' +
         '<input type="checkbox" class="product-warranty-check" data-key="' + idx + '" ' + (p.isWarranty ? 'checked' : '') + '>' +
