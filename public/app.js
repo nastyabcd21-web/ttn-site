@@ -1,5 +1,5 @@
-let token = sessionStorage.getItem('sd_token') || null;
-let userName = sessionStorage.getItem('sd_name') || null;
+[22.12.2026 1:31] Nastya: let token = sessionStorage.getItem('sd_token')  null;
+let userName = sessionStorage.getItem('sd_name')  null;
 let orders = [];
 
 const STATUS_LABELS = { '3': 'На відправку', '11': 'Роздруковано' };
@@ -14,11 +14,11 @@ function toggleAuthMode() {
 }
 
 async function api(path, options = {}) {
-  const headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers || {});
+  const headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers  {});
   if (token) headers.Authorization = 'Bearer ' + token;
   const res = await fetch('/api' + path, Object.assign({}, options, { headers }));
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Помилка сервера.');
+  if (!res.ok) throw new Error(data.error  'Помилка сервера.');
   return data;
 }
 
@@ -116,15 +116,14 @@ function sortedOrders() {
   const sortBy = document.getElementById('sortBy').value;
   const filterText = document.getElementById('filterText').value.trim().toLowerCase();
   const filterCarrier = document.getElementById('filterCarrier').value;
-
-  let list = orders.slice();
-  if (filterCarrier) list = list.filter((o) => (o.carrierKey || o.carrier) === filterCarrier);
+[22.12.2026 1:31] Nastya: let list = orders.slice();
+  if (filterCarrier) list = list.filter((o) => (o.carrierKey  o.carrier) === filterCarrier);
   if (filterText) {
     list = list.filter((o) => {
-      const clientStr = ((o.lastName || '') + ' ' + (o.firstName || '')).toLowerCase();
+      const clientStr = ((o.lastName  '') + ' ' + (o.firstName  '')).toLowerCase();
       const productsStr = o.products.map((p) => p.name).join(', ').toLowerCase();
-      const ttnStr = String(o.ttn || '').toLowerCase();
-      return clientStr.indexOf(filterText) !== -1 || productsStr.indexOf(filterText) !== -1 || ttnStr.indexOf(filterText) !== -1;
+      const ttnStr = String(o.ttn  '').toLowerCase();
+      return clientStr.indexOf(filterText) !== -1  productsStr.indexOf(filterText) !== -1  ttnStr.indexOf(filterText) !== -1;
     });
   }
 
@@ -133,20 +132,20 @@ function sortedOrders() {
     // а замовлення з однаковим товаром — групами, за алфавітом (для стабільності).
     const counts = {};
     list.forEach((o) => {
-      const key = (o.products[0] && o.products[0].name) || '';
-      counts[key] = (counts[key] || 0) + 1;
+      const key = (o.products[0] && o.products[0].name)  '';
+      counts[key] = (counts[key]  0) + 1;
     });
     list.sort((a, b) => {
-      const keyA = (a.products[0] && a.products[0].name) || '';
-      const keyB = (b.products[0] && b.products[0].name) || '';
-      const diff = (counts[keyB] || 0) - (counts[keyA] || 0);
+      const keyA = (a.products[0] && a.products[0].name)  '';
+      const keyB = (b.products[0] && b.products[0].name)  '';
+      const diff = (counts[keyB]  0) - (counts[keyA]  0);
       if (diff !== 0) return diff;
       return keyA.localeCompare(keyB, 'uk');
     });
   } else if (sortBy === 'client') {
-    list.sort((a, b) => ((a.lastName || '') + ' ' + (a.firstName || '')).trim().localeCompare(((b.lastName || '') + ' ' + (b.firstName || '')).trim(), 'uk'));
+    list.sort((a, b) => ((a.lastName  '') + ' ' + (a.firstName  '')).trim().localeCompare(((b.lastName  '') + ' ' + (b.firstName  '')).trim(), 'uk'));
   } else if (sortBy === 'sum') {
-    list.sort((a, b) => (b.sum || 0) - (a.sum || 0));
+    list.sort((a, b) => (b.sum  0) - (a.sum  0));
   }
   return list;
 }
@@ -164,7 +163,7 @@ function updateOrderStats() {
   if (!statsEl) return;
   const total = document.querySelectorAll('#ordersBody .order-check').length;
   const selected = document.querySelectorAll('#ordersBody .order-check:checked').length;
-  statsEl.textContent = `Замовлень у списку: ${total}. Відмічено: ${selected}.`;
+  statsEl.textContent = Замовлень у списку: ${total}. Відмічено: ${selected}.;
 }
 
 function renderOrders() {
@@ -177,14 +176,14 @@ function renderOrders() {
   list.forEach((o) => {
     const tr = document.createElement('tr');
     const productsStr = o.products.map((p) => p.name + ' ×' + p.qty).join(', ');
-    const statusLabel = STATUS_LABELS[String(o.status)] || (o.status || '');
+    const statusLabel = STATUS_LABELS[String(o.status)]  (o.status  '');
 
     let html = '<td class="checkbox-cell"><input type="checkbox" class="order-check" data-id="' + o.sdId + '"></td>';
-    html += '<td>' + (o.lastName || '') + ' ' + (o.firstName || '') + '</td>';
+    html += '<td>' + (o.lastName  '') + ' ' + (o.firstName  '') + '</td>';
     html += '<td>' + productsStr + '</td>';
     html += '<td>' + o.sum + '</td>';
-    html += '<td>' + (o.ttn || '—') + '</td>';
-    html += '<td>' + (o.carrierLabel || '—') + '</td>';
+    html += '<td>' + (o.ttn  '—') + '</td>';
+    html += '<td>' + (o.carrierLabel  '—') + '</td>';
     html += '<td>' + statusLabel + '</td>';
     tr.innerHTML = html;
     body.appendChild(tr);
@@ -196,8 +195,7 @@ function renderOrders() {
 function getSelectedIds() {
   return Array.from(document.querySelectorAll('.order-check:checked')).map((el) => el.dataset.id);
 }
-
-async function printSelectedTtn() {
+[22.12.2026 1:31] Nastya: async function printSelectedTtn() {
   const ids = getSelectedIds();
   if (!ids.length) { alert('Виберіть хоча б одне замовлення.'); return; }
   const format = document.getElementById('printFormat').value;
@@ -213,12 +211,12 @@ async function printSelectedTtn() {
       const url = URL.createObjectURL(blob);
       window.open(url, '_blank');
     }
-    showPromLinks(res.promLinks || []);
+    showPromLinks(res.promLinks  []);
     if (res.manualMessage) alert(res.manualMessage);
   } catch (err) {
     alert('Помилка: ' + err.message);
   } finally {
-    btn.disabled = false; btn.textContent = '🖨️ Друкувати ТТН (вибрані)';
+    btn.disabled = false; btn.textContent = '🖨 Друкувати ТТН (вибрані)';
   }
 }
 
@@ -237,7 +235,7 @@ function showPromLinks(links) {
   box.innerHTML = '';
   const title = document.createElement('div');
   title.style.cssText = 'font-weight:bold;margin-bottom:6px;';
-  title.textContent = 'Етикетки Rozetka Delivery з Prom.ua — натискайте по одній, кожна завантажиться PDF-файлом (потрібно бути увійденою в prom.ua):';
+  title.textContent = 'Етикетки з Prom.ua (Rozetka Delivery, Укрпошта) — натискайте по одній, кожна завантажиться PDF-файлом (потрібно бути увійденою в prom.ua):';
   box.appendChild(title);
   links.forEach((l) => {
     const a = document.createElement('a');
@@ -281,11 +279,11 @@ async function openWarrantyModal() {
   listEl.textContent = 'Завантаження…';
   try {
     const res = await api('/orders/products');
-    const products = res.products || [];
+    const products = res.products  [];
     if (!products.length) {
       listEl.innerHTML = '<p style="color:#888;">Товарів поки немає — спочатку завантажте замовлення.</p>';
       return;
-    }
+[22.12.2026 1:31] Nastya: }
     listEl.innerHTML = products.map((p, idx) => (
       '<label class="product-row-item">' +
         '<input type="checkbox" class="product-warranty-check" data-key="' + idx + '" ' + (p.isWarranty ? 'checked' : '') + '>' +
@@ -341,5 +339,43 @@ async function clearSelected() {
     await loadOrders();
   } catch (err) {
     alert('Помилка: ' + err.message);
+  }
+}
+
+
+// ===== Налаштування (ключ Нової пошти) =====
+async function openSettingsModal() {
+  document.getElementById('settingsModalOverlay').classList.add('active');
+  document.getElementById('npKeyInput').value = '';
+  document.getElementById('settingsMsg').textContent = '';
+  document.getElementById('npKeyCurrent').textContent = '…';
+  try {
+    const res = await api('/orders/settings');
+    document.getElementById('npKeyCurrent').textContent = res.hasKey ? res.novaposhtaKeyMasked : 'не вказано';
+  } catch (e) {
+    document.getElementById('npKeyCurrent').textContent = 'помилка';
+    document.getElementById('settingsMsg').style.color = '#c0392b';
+    document.getElementById('settingsMsg').textContent = e.message;
+  }
+}
+
+function closeSettingsModal() {
+  document.getElementById('settingsModalOverlay').classList.remove('active');
+}
+
+async function saveSettings() {
+  const msg = document.getElementById('settingsMsg');
+  const key = document.getElementById('npKeyInput').value.trim();
+  msg.style.color = '#555';
+  msg.textContent = 'Перевіряю й зберігаю…';
+  try {
+    const res = await api('/orders/settings', { method: 'PUT', body: JSON.stringify({ novaposhtaKey: key }) });
+    document.getElementById('npKeyCurrent').textContent = res.novaposhtaKeyMasked;
+    document.getElementById('npKeyInput').value = '';
+    msg.style.color = '#27ae60';
+    msg.textContent = res.message;
+  } catch (e) {
+    msg.style.color = '#c0392b';
+    msg.textContent = e.message;
   }
 }
