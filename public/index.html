@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+[22.12.2026 1:29] Nastya: <!DOCTYPE html>
 <html lang="uk">
 <head>
   <meta charset="utf-8">
@@ -45,8 +45,7 @@
   </style>
 </head>
 <body>
-
-  <div id="loginScreen">
+[22.12.2026 1:29] Nastya: <div id="loginScreen">
     <h2 id="authTitle">SalesDrive — вхід</h2>
     <div id="loginForm">
       <label>Логін</label>
@@ -85,8 +84,9 @@
     <main>
       <div class="toolbar">
         <button class="btn-primary" id="importBtn" onclick="importOrders()">⬇️ Завантажити зі SalesDrive</button>
+        <button class="btn-secondary" id="settingsBtn" onclick="openSettingsModal()">⚙️ Налаштування</button>
         <button class="btn-secondary" id="refreshNamesBtn" onclick="refreshProductNames()">🔄 Оновити назви товарів</button>
-        <button class="btn-secondary" id="printTtnBtn" onclick="printSelectedTtn()">🖨️ Друкувати ТТН (вибрані)</button>
+        <button class="btn-secondary" id="printTtnBtn" onclick="printSelectedTtn()">🖨 Друкувати ТТН (вибрані)</button>
         <select id="printFormat">
           <option value="invoice">Формат: Накладна (А4/А5)</option>
           <option value="label100">Формат: Наклейка 100х100</option>
@@ -94,7 +94,7 @@
         <button class="btn-secondary" id="printWarrantyBtn" onclick="printWarranty()">🎫 Друкувати талони (вибрані)</button>
         <button class="btn-secondary" onclick="openWarrantyModal()">⚙️ Гарантія по товарах</button>
         <button class="btn-danger" id="finishBtn" onclick="finishSelected()">✅ Завершити вибрані (статус + видалити)</button>
-        <button class="btn-danger" id="clearBtn" onclick="clearSelected()">🗑️ Очистити вибрані (тільки зі списку)</button>
+        <button class="btn-danger" id="clearBtn" onclick="clearSelected()">🗑 Очистити вибрані (тільки зі списку)</button>
         <input type="text" id="filterText" placeholder="🔎 Пошук: клієнт, товар, ТТН…" oninput="renderOrders()">
         <select id="filterCarrier" onchange="renderOrders()">
           <option value="">Усі перевізники</option>
@@ -122,8 +122,7 @@
       <div id="emptyHint" class="empty-hint" style="display:none;">Замовлень немає. Натисніть "Завантажити зі SalesDrive".</div>
     </main>
   </div>
-
-  <div class="modal-overlay" id="warrantyModalOverlay">
+[22.12.2026 1:29] Nastya: <div class="modal-overlay" id="warrantyModalOverlay">
     <div class="modal-box">
       <h3>Гарантія по товарах</h3>
       <p class="hint">Позначте товари, на які потрібно друкувати повний гарантійний талон. Якщо в замовленні є хоч один такий товар — для всього замовлення друкується гарантійний талон, інакше — сторінка "Замовлення".</p>
@@ -135,6 +134,19 @@
     </div>
   </div>
 
-  <script src="app.js?v=7"></script>
+  <div class="modal-overlay" id="settingsModalOverlay">
+    <div class="modal-box">
+      <h3>Налаштування</h3>
+      <p class="hint">Ключ API Нової пошти. Поточний ключ: <b id="npKeyCurrent">…</b></p>
+      <input type="text" id="npKeyInput" placeholder="Вставте новий ключ Нової пошти" style="width:100%;box-sizing:border-box;padding:8px;" autocomplete="off">
+      <div id="settingsMsg" style="margin-top:8px;font-size:13px;"></div>
+      <div class="modal-actions">
+        <button class="btn-secondary" onclick="closeSettingsModal()">Закрити</button>
+        <button class="btn-primary" onclick="saveSettings()">Зберегти ключ</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=9"></script>
 </body>
 </html>
