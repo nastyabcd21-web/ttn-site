@@ -245,7 +245,27 @@ const SD_DOMAIN = process.env.SALESDRIVE_DOMAIN || 'https://ekvator.salesdrive.m
 const SD_FORM_API_KEY = process.env.SALESDRIVE_FORM_API_KEY;
 const PULL_STATUS = process.env.SD_PULL_STATUS || '3';   // "На відправку"
 const DONE_STATUS = process.env.SD_DONE_STATUS || '11';  // "Роздруковано"
-const NOVAPOSHTA_API_KEY = process.env.NOVAPOSHTA_API_KEY;
+
+// ===== Налаштування, які можна змінювати прямо на сайті (ключі API) =====
+// Значення з бази мають пріоритет; якщо в базі нічого немає — береться змінна середовища з Render.
+let settingsTableReady = false;
+async function ensureSettingsTable() {
+  if (settingsTableReady) return;
+  await pool.query('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT \'\', updated_at TIMESTAMPTZ DEFAULT now())');
+  settingsTableReady = true;
+}
+async function getSetting(name) {
+  try {
+    await ensureSettingsTable();
+    const r = await pool.query('SELECT value FROM app_settings WHERE key = $1', [name]);
+    if (r.rows.length && r.rows[0].value) return r.rows[0].value;
+  } catch (e) { console.error('getSetting', e.message); }
+  return process.env[name] || '';
+}
+function maskKey(k) {
+  if (!k) return '';
+  return k.length <= 8 ? '••••' : '••••••••' + k.slice(-4);
+}
 const ROZETKA_API_TOKEN = process.env.ROZETKA_API_TOKEN;
 const ROZETKA_API_BASE = process.env.ROZETKA_API_BASE || 'https://rz-delivery.rozetka.ua/api';
 
@@ -267,6 +287,49 @@ function carrierKeyFor(carrier, ttn) {
 }
 
 router.use(authMiddleware);
+
+router.get('/settings', async (req, res) => {
+  try {
+    const key = await getSetting('NOVAPOSHTA_API_KEY');
+    res.json({ novaposhtaKeyMasked: maskKey(key), hasKey: !!key });
+  } catch (err) {
+    res.status(500).json({ error: 'Помилка читання налаштувань: ' + err.message });
+  }
+});
+
+router.put('/settings', async (req, res) => {
+  try {
+    const newKey = String((req.body && req.body.novaposhtaKey) || '').trim();
+    if (!newKey) return res.status(400).json({ error: 'Введіть ключ Нової пошти.' });
+    if (!/^[A-Za-z0-9]{16,64}$/.test(newKey)) return res.status(400).json({ error: 'Ключ має містити лише латинські літери й цифри (без пробілів). Скопіюйте його ще раз.' });
+
+    // Перевіряємо ключ запитом до API Нової пошти — щоб не зберегти хибний.
+    try {
+      const check = await fetch('https://api.novaposhta.ua/v2.0/json/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: newKey, modelName: 'Common', calledMethod: 'getTimeIntervals', methodProperties: { RecipientCityRef: '8d5a980d-391c-11dd-90d9-001a92567626' } })
+      });
+      const body = await check.json();
+      if (body && body.success === false) {
+        const msg = (body.errors && body.errors[0]) || 'невідома помилка';
+        return res.status(400).json({ error: 'Нова пошта не прийняла цей ключ (' + msg + '). Ключ не збережено.' });
+      }
+    } catch (e) {
+      // Немає зв'язку з API НП — зберігаємо без перевірки.
+    }
+
+    await ensureSettingsTable();
+    await pool.query(
+      "INSERT INTO app_settings (key, value, updated_at) VALUES ('NOVAPOSHTA_API_KEY', $1, now()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+      [newKey]
+    );
+    res.json({ message: 'Ключ Нової пошти збережено.', novaposhtaKeyMasked: maskKey(newKey) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Помилка збереження ключа: ' + err.message });
+  }
+});
 
 // Технічна назва поля "Дроп" у SalesDrive — виявлена в коді, що створює замовлення.
 // Імпортуємо тільки замовлення, де це поле ПУСТЕ.
@@ -660,7 +723,8 @@ router.post('/print-ttn', async (req, res) => {
       return res.status(400).json({ error: 'У вибраних замовленнях немає номерів ТТН.' });
     }
 
-    if (npTtns.length && !NOVAPOSHTA_API_KEY) return res.status(500).json({ error: 'Не встановлено NOVAPOSHTA_API_KEY на сервері.' });
+    const NOVAPOSHTA_API_KEY = await getSetting('NOVAPOSHTA_API_KEY');
+    if (npTtns.length && !NOVAPOSHTA_API_KEY) return res.status(500).json({ error: 'Не вказано ключ Нової пошти — натисніть «⚙️ Налаштування» вгорі сторінки.' });
     if (rozetkaTtns.length && !ROZETKA_API_TOKEN) return res.status(500).json({ error: 'Не встановлено ROZETKA_API_TOKEN на сервері.' });
 
     let npBuffer = null;
