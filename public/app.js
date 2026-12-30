@@ -88,15 +88,24 @@ async function loadOrders() {
   }
 }
 
+function importMessage(text, isError = false) {
+  const el = document.getElementById('importStatus');
+  if (!el) return;
+  el.hidden = !text;
+  el.textContent = text;
+  el.style.color = isError ? '#b91c1c' : '#1f2937';
+}
+
 async function importOrders() {
   const btn = document.getElementById('importBtn');
   btn.disabled = true; btn.textContent = 'Завантаження…';
+  importMessage('Отримуємо замовлення зі SalesDrive…');
   try {
     const res = await api('/orders/import', { method: 'POST' });
-    alert(res.message);
+    importMessage(res.message);
     await loadOrders();
   } catch (err) {
-    alert('Помилка: ' + err.message);
+    importMessage('Помилка: ' + err.message, true);
   } finally {
     btn.disabled = false; btn.textContent = '⬇️ Завантажити зі SalesDrive';
   }
