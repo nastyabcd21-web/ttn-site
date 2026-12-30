@@ -168,12 +168,26 @@
       <div id="settingsMsg" role="status" style="margin-top:8px;font-size:13px;"></div>
       <div class="modal-actions">
         <button class="btn-danger" id="npDeleteBtn" onclick="deleteNpAccount()" hidden>Видалити</button>
-        <button class="btn-secondary" onclick="closeSettingsModal()">Закрити</button>
         <button class="btn-primary" id="npSaveBtn" onclick="saveSettings()">Додати кабінет</button>
+      </div>
+      <hr style="border:0;border-top:1px solid #ddd;margin:20px 0;">
+      <h3>Rozetka Delivery</h3>
+      <p class="hint">Для друку ТТН Rozetka Delivery (RMP-…). Вставте API-ключ без префікса Bearer. Він зберігатиметься зашифрованим.</p>
+      <label class="modal-field">API-ключ Rozetka Delivery
+        <input type="password" id="rozetkaKeyInput" maxlength="4096" placeholder="Вставте API-ключ Rozetka Delivery" autocomplete="new-password" spellcheck="false">
+      </label>
+      <p class="hint">Стан ключа: <b id="rozetkaKeyStatus">Завантаження…</b></p>
+      <div id="rozetkaSettingsMsg" role="status" style="margin-top:8px;font-size:13px;"></div>
+      <div class="modal-actions">
+        <button class="btn-danger" id="rozetkaDeleteBtn" onclick="deleteRozetkaKey()" hidden>Видалити ключ</button>
+        <button class="btn-primary" id="rozetkaSaveBtn" onclick="saveRozetkaKey()">Зберегти ключ Rozetka</button>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-secondary" onclick="closeSettingsModal()">Закрити</button>
       </div>
     </div>
   </div>
 
-  <script src="app.js?v=11"></script>
+  <script src="app.js?v=12"></script>
 </body>
 </html>
