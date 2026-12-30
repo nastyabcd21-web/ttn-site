@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 
 const MIGRATION = 'NOVAPOSHTA_ACCOUNTS_MIGRATED_V1';
 const LEGACY = 'NOVAPOSHTA_API_KEY';
+const ROZETKA_TOKEN = 'ROZETKA_DELIVERY_API_TOKEN_CIPHER';
 const ACCOUNT_SCHEMA = `
 CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ DEFAULT now()
@@ -14,20 +15,20 @@ CREATE TABLE IF NOT EXISTS novaposhta_accounts (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );`;
 
-function cryptoKey(secret) {
+function cryptoKey(secret, purpose = 'novaposhta') {
   if (!secret || secret === 'change-me-in-env') throw new Error('На сервері не налаштовано секрет зберігання API-ключів.');
-  return crypto.createHash('sha256').update('ttn-site/novaposhta/v1\0').update(secret).digest();
+  return crypto.createHash('sha256').update(`ttn-site/${purpose}/v1\0`).update(secret).digest();
 }
-function seal(value, secret) {
+function seal(value, secret, purpose) {
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', cryptoKey(secret), iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', cryptoKey(secret, purpose), iv);
   const data = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
   return ['v1', iv.toString('base64'), cipher.getAuthTag().toString('base64'), data.toString('base64')].join(':');
 }
-function unseal(value, secret) {
+function unseal(value, secret, purpose) {
   const [version, iv, tag, data] = value.split(':');
   if (version !== 'v1' || !iv || !tag || !data) throw new Error('Невідомий формат ключа.');
-  const decipher = crypto.createDecipheriv('aes-256-gcm', cryptoKey(secret), Buffer.from(iv, 'base64'));
+  const decipher = crypto.createDecipheriv('aes-256-gcm', cryptoKey(secret, purpose), Buffer.from(iv, 'base64'));
   decipher.setAuthTag(Buffer.from(tag, 'base64'));
   return Buffer.concat([decipher.update(Buffer.from(data, 'base64')), decipher.final()]).toString('utf8');
 }
@@ -102,6 +103,22 @@ function createAccountStore(pool, { secret, legacyKey = '' } = {}) {
     const result = await pool.query('DELETE FROM novaposhta_accounts WHERE id=$1', [id]);
     return !!result.rowCount;
   }
-  return { list, add, update, remove };
+  async function getRozetkaToken() {
+    await ready();
+    const result = await pool.query('SELECT value FROM app_settings WHERE key = $1', [ROZETKA_TOKEN]);
+    return result.rows.length ? unseal(result.rows[0].value, secret, 'rozetka-delivery') : '';
+  }
+  async function setRozetkaToken(token) {
+    await ready();
+    await pool.query(
+      'INSERT INTO app_settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()',
+      [ROZETKA_TOKEN, seal(token, secret, 'rozetka-delivery')]
+    );
+  }
+  async function removeRozetkaToken() {
+    await ready();
+    await pool.query('DELETE FROM app_settings WHERE key = $1', [ROZETKA_TOKEN]);
+  }
+  return { list, add, update, remove, getRozetkaToken, setRozetkaToken, removeRozetkaToken };
 }
 module.exports = { createAccountStore, seal, unseal, fingerprint, publicAccount };
