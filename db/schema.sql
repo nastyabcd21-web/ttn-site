@@ -51,3 +51,18 @@ CREATE TABLE IF NOT EXISTS product_warranty (
   is_warranty BOOLEAN NOT NULL DEFAULT false,
   updated_at TIMESTAMPTZ DEFAULT now()
 );
+
+-- Кабінети Нової пошти. Для існуючої бази таблиця і міграція старого ключа
+-- автоматично виконуються при першому відкритті налаштувань або друці.
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS novaposhta_accounts (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  api_key_cipher TEXT NOT NULL,
+  key_fingerprint TEXT NOT NULL UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
