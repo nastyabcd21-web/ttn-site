@@ -1,16 +1,25 @@
-# Render "Blueprint" — дозволяє створити сервіс одним кліком через render.com/deploy,
-# або Render сам підхопить цей файл, якщо він є в корені репозиторію GitHub.
+# Fresh, independent Ekvator deployment; use a dedicated Supabase database.
 services:
   - type: web
-    name: ttn-fulfillment-site
-    env: node
+    name: ekvator-ttn
+    runtime: node
     plan: free
-    buildCommand: npm install && npx playwright install chromium
-    startCommand: npm start
+    buildCommand: npm install --no-audit --no-fund && npx playwright install chromium
+    startCommand: npm run migrate && npm start
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
     envVars:
+      - key: NODE_VERSION
+        value: "22"
       - key: DATABASE_URL
         sync: false
       - key: JWT_SECRET
+        generateValue: true
+      - key: NP_KEYS_ENCRYPTION_SECRET
+        generateValue: true
+      - key: REQUIRE_REGISTRATION_CODE
+        value: "true"
+      - key: REGISTRATION_CODE
         sync: false
       - key: SALESDRIVE_DOMAIN
         value: https://ekvator.salesdrive.me
@@ -20,5 +29,3 @@ services:
         value: "3"
       - key: SD_DONE_STATUS
         value: "11"
-      - key: NOVAPOSHTA_API_KEY
-        sync: false
