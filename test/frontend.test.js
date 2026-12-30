@@ -85,6 +85,8 @@ test('browser: login, order list, account add/edit/delete and multi-account prin
     await page.locator('#printTtnBtn').click();
     await page.locator('#pdfDownload a').waitFor();
     assert.equal(printRequest.npAccountId,'');
+    assert.equal(printRequest.format,'a4labels');
+    assert.deepEqual(await page.locator('#printFormat option').evaluateAll(options=>options.map(o=>o.value)),['a4labels','label100','invoice']);
     assert.equal(printRequest.sdIds.length,2);
     assert.ok((await page.locator('#npPrintReport').textContent()).includes('Не надруковано: 1'));
     assert.ok((await page.locator('#npPrintReport').textContent()).includes('Тестова помилка'));
