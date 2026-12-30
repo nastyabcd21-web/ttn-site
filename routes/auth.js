@@ -36,7 +36,7 @@ router.post('/register', async (req, res) => {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(86322016)');
     const users = await client.query('SELECT EXISTS (SELECT 1 FROM users) AS has_users');
-    if (users.rows[0].has_users && !registrationCodeMatches(registrationCode)) {
+    if ((process.env.REQUIRE_REGISTRATION_CODE === 'true' || REGISTRATION_CODE || users.rows[0].has_users) && !registrationCodeMatches(registrationCode)) {
       await client.query('ROLLBACK');
       return res.status(403).json({ error: 'Реєстрація лише за кодом запрошення. Зверніться до адміністратора.' });
     }
