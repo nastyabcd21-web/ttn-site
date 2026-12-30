@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { PDFDocument } = require('pdf-lib');
+const { PDFDocument, PDFDict, PDFName, degrees } = require('pdf-lib');
 const { seal, unseal, fingerprint, publicAccount, createAccountStore } = require('../services/novaposhta-accounts');
-const { printNovaPoshtaDocuments, printUrl, validateApiKey, loadPdf } = require('../services/novaposhta-print');
+const { printNovaPoshtaDocuments, printUrl, validateApiKey, loadPdf, composeA4Labels, a4LabelPlacement } = require('../services/novaposhta-print');
 
 const KEY_A = 'a'.repeat(32);
 const KEY_B = 'b'.repeat(32);
@@ -113,4 +113,47 @@ test('validation requires a positive API response and does not disclose keys', a
   assert.deepEqual(await validateApiKey(KEY_A,async()=>response({success:true,data:[]})),{ok:true});
   assert.deepEqual(await validateApiKey(KEY_A,async()=>response({success:false,errors:[KEY_A]})),{ok:false,unavailable:false});
   assert.deepEqual(await validateApiKey(KEY_A,async()=>{throw new Error(KEY_A)}),{ok:false,unavailable:true});
+});
+
+test('A4 grid uses six 85×85 mm cells, with intact aspect ratio and correct row-major order', async () => {
+  const mm = n => n * 72 / 25.4;
+  const source = await PDFDocument.create();
+  for (let i=1;i<=7;i++) {
+    const page=source.addPage([mm(100),mm(100)]);
+    page.drawText('Test label '+i,{x:10,y:20,size:12});
+    if(i===2)page.setRotation(degrees(90));
+  }
+  const output=await PDFDocument.load(await composeA4Labels([{buffer:Buffer.from(await source.save()),npLabel:true}]));
+  assert.equal(output.getPageCount(),2);
+  for(const [index,page] of output.getPages().entries()){
+    const xObjects=page.node.Resources().lookup(PDFName.of('XObject'),PDFDict);
+    assert.equal(xObjects.keys().length,index===0?6:1);
+    assert.ok(Math.abs(page.getWidth()-mm(210))<0.01);
+    assert.ok(Math.abs(page.getHeight()-mm(297))<0.01);
+  }
+  for(let i=0;i<6;i++){
+    const p=a4LabelPlacement(i,mm(100),mm(100));
+    assert.ok(Math.abs(p.width-mm(85))<0.01);
+    assert.ok(Math.abs(p.height-mm(85))<0.01);
+    assert.ok(Math.abs(p.x-mm(i%2*105+10))<0.01);
+    assert.ok(Math.abs(p.y-mm(297-(Math.floor(i/2)+1)*99+7))<0.01);
+  }
+  const p=a4LabelPlacement(0,mm(100),mm(70));
+  assert.ok(Math.abs(p.width/p.height-100/70)<1e-9);
+  assert.ok(printUrl(TTN_A,KEY_A,'a4labels').includes('/printMarking100x100/'));
+});
+
+test('A4 grid preserves native carrier pages and all parcel labels without reordering',async()=>{
+  const mm=n=>n*72/25.4;
+  async function doc(w,h,n=1){
+    const file=await PDFDocument.create();
+    for(let i=0;i<n;i++){const p=file.addPage([mm(w),mm(h)]);p.drawText('Label '+i,{x:10,y:20,size:12});}
+    return Buffer.from(await file.save());
+  }
+  const np=await doc(100,100,2), other=await doc(110,120), unusual=await doc(210,297);
+  const out=await PDFDocument.load(await composeA4Labels([
+    {buffer:np,npLabel:true},{buffer:other,npLabel:false},{buffer:np,npLabel:true},{buffer:unusual,npLabel:true},{buffer:np,npLabel:true}
+  ]));
+  const dims=out.getPages().map(p=>[Math.round(p.getWidth()/mm(1)),Math.round(p.getHeight()/mm(1))]);
+  assert.deepEqual(dims,[[210,297],[110,120],[210,297],[210,297],[210,297]]);
 });
