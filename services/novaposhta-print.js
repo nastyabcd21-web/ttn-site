@@ -1,5 +1,5 @@
 const fetch = require('node-fetch');
-const { PDFDocument } = require('pdf-lib');
+const { PDFDocument, degrees } = require('pdf-lib');
 
 const API_URL = 'https://api.novaposhta.ua/v2.0/json/';
 const TIMEOUT_MS = 12000;
@@ -34,8 +34,11 @@ async function ownsDocument(account, ttn, fetchImpl = fetch) {
 }
 
 function printUrl(ttn, key, format) {
-  const method = format === 'label100' ? 'printMarking100x100' : 'printDocument';
-  const zebra = format === 'label100' ? '/zebra/zebra' : '';
+  // Для А4 отримуємо окремі векторні маркування з кожного кабінету,
+  // а потім збираємо їх на аркушах незалежно від того, яким ключем їх отримано.
+  const isLabel = format === 'label100' || format === 'a4labels';
+  const method = isLabel ? 'printMarking100x100' : 'printDocument';
+  const zebra = isLabel ? '/zebra/zebra' : '';
   return `https://my.novaposhta.ua/orders/${method}/orders/${encodeURIComponent(ttn)}/type/pdf${zebra}/apiKey/${encodeURIComponent(key)}`;
 }
 
@@ -103,4 +106,63 @@ async function printNovaPoshtaDocuments(ttns, accounts, format, {fetchImpl = fet
   return results;
 }
 
-module.exports = { printNovaPoshtaDocuments, validateApiKey, printUrl, loadPdf };
+// Аркуш А4: 2 × 3 клітинки 105 × 99 мм; маркування вписується в 85 × 85 мм.
+const mm = value => value * 72 / 25.4;
+const A4_SIZE = [mm(210), mm(297)];
+function a4LabelPlacement(slot, width, height) {
+  const scale = Math.min(1, mm(85) / width, mm(85) / height);
+  const w = width * scale, h = height * scale;
+  const col = slot % 2, row = Math.floor(slot / 2);
+  return {
+    x: col * mm(105) + (mm(105) - w) / 2,
+    y: A4_SIZE[1] - (row + 1) * mm(99) + (mm(99) - h) / 2,
+    width: w, height: h
+  };
+}
+
+// Зберігаємо оригінальні PDF-сторінки інших перевізників та незвичайні формати НП.
+// Не обрізаємо штрихкоди, не створюємо їх заново й не змінюємо порядок ТТН.
+// Усі місця багатомісної ТТН потрапляють до PDF.
+async function composeA4Labels(parts) {
+  const output = await PDFDocument.create();
+  let sheet = null, slot = 0;
+  const flush = () => { sheet = null; slot = 0; };
+  async function copyNative(source, index) {
+    flush();
+    const [page] = await output.copyPages(source, [index]);
+    output.addPage(page);
+  }
+  for (const part of parts) {
+    const source = await PDFDocument.load(part.buffer);
+    for (const [index, page] of source.getPages().entries()) {
+      const {x, y, width, height} = page.getCropBox();
+      // Якщо перевізник повернув повний документ або незвичайний розмір, не
+      // стискаємо його в маленьку етикетку. Нативний вигляд безпечніший.
+      const rotation = ((page.getRotation().angle % 360) + 360) % 360;
+      const isSmallLabel = part.npLabel && width > 0 && height > 0 &&
+        width <= mm(120) && height <= mm(120) && [0,90,180,270].includes(rotation);
+      if (!isSmallLabel) { await copyNative(source, index); continue; }
+      let embedded;
+      try {
+        embedded = await output.embedPage(page, {left:x,bottom:y,right:x+width,top:y+height});
+      } catch (_) {
+        await copyNative(source, index);
+        continue;
+      }
+      if (!sheet) sheet = output.addPage(A4_SIZE);
+      const turned = rotation === 90 || rotation === 270;
+      const placement = a4LabelPlacement(slot, turned ? height : width, turned ? width : height);
+      // PDF /Rotate задає поворот за годинниковою стрілкою. При вбудовуванні
+      // сторінки у Form XObject його потрібно застосувати вручну.
+      const draw = { ...placement, rotate: degrees(-rotation) };
+      if (turned) { draw.width = placement.height; draw.height = placement.width; }
+      if (rotation === 90 || rotation === 180) draw.y += placement.height;
+      if (rotation === 180 || rotation === 270) draw.x += placement.width;
+      sheet.drawPage(embedded, draw);
+      if (++slot === 6) flush();
+    }
+  }
+  return Buffer.from(await output.save());
+}
+
+module.exports = { printNovaPoshtaDocuments, validateApiKey, printUrl, loadPdf, composeA4Labels, a4LabelPlacement };
