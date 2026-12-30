@@ -99,8 +99,9 @@
         <button class="btn-secondary" id="refreshNamesBtn" onclick="refreshProductNames()">🔄 Оновити назви товарів</button>
         <button class="btn-secondary" id="printTtnBtn" onclick="printSelectedTtn()">🖨 Друкувати ТТН (вибрані)</button>
         <select id="printFormat">
-          <option value="invoice">Формат: Накладна (А4/А5)</option>
+          <option value="a4labels" selected>Формат: A4 — 6 наклейок</option>
           <option value="label100">Формат: Наклейка 100х100</option>
+          <option value="invoice">Формат: Повна накладна (А4/А5)</option>
         </select>
         <select id="npPrintAccount" aria-label="Кабінет Нової пошти для друку">
           <option value="">НП: автоматично (усі кабінети)</option>
