@@ -7,7 +7,7 @@ const { authMiddleware } = require('./auth');
 const assets = require('../assets');
 const { getPromCookies } = require('../promAuth');
 const { createAccountStore, publicAccount } = require('../services/novaposhta-accounts');
-const { printNovaPoshtaDocuments, validateApiKey, loadPdf } = require('../services/novaposhta-print');
+const { printNovaPoshtaDocuments, validateApiKey, loadPdf, composeA4Labels } = require('../services/novaposhta-print');
 const npAccounts = createAccountStore(pool, {
   secret: process.env.NP_KEYS_ENCRYPTION_SECRET || process.env.JWT_SECRET,
   legacyKey: process.env.NOVAPOSHTA_API_KEY
@@ -739,7 +739,7 @@ router.post('/print-ttn', async (req, res) => {
   try {
     const { sdIds, format = 'invoice', npAccountId = '' } = req.body || {};
     if (!Array.isArray(sdIds) || !sdIds.length) return res.status(400).json({ error: 'Виберіть хоча б одне замовлення.' });
-    if (!['invoice', 'label100'].includes(format)) return res.status(400).json({ error: 'Невідомий формат друку.' });
+    if (!['invoice', 'label100', 'a4labels'].includes(format)) return res.status(400).json({ error: 'Невідомий формат друку.' });
     if (typeof npAccountId !== 'string') return res.status(400).json({ error: 'Некоректний кабінет Нової пошти.' });
 
     const selectedIds = [...new Set(sdIds.map(String))];
@@ -794,7 +794,7 @@ router.post('/print-ttn', async (req, res) => {
       }
     }
     const npByTtn = new Map(npResults.map(item => [item.ttn, item]));
-    const buffers = [];
+    const parts = [];
     let cookies = null;
     const autoLogin = process.env.PROM_AUTO_LOGIN === '1';
     if (autoLogin && entries.some(e => e.carrier === 'prom')) {
@@ -812,7 +812,7 @@ router.post('/print-ttn', async (req, res) => {
     for (const entry of entries) {
       if (entry.carrier === 'np') {
         const item = npByTtn.get(entry.ttn);
-        if (item?.buffer) buffers.push(item.buffer);
+        if (item?.buffer) parts.push({ buffer: item.buffer, npLabel: true });
       } else if (entry.carrier === 'rozetka') {
         if (!rozetkaToken) {
           messages.push((rozetkaSettingsFailed
@@ -822,7 +822,7 @@ router.post('/print-ttn', async (req, res) => {
         }
         const labels = await fetchRozetkaLabelsBulk(entry.ttns, rozetkaToken);
         if (labels.ok) {
-          try { buffers.push(await loadPdf(labels.buffer)); }
+          try { parts.push({ buffer: await loadPdf(labels.buffer), npLabel: false }); }
           catch (_) { messages.push('Rozetka Delivery повернула некоректний PDF для: ' + entry.ttns.join(', ')); }
         } else messages.push('Помилка Rozetka Delivery для: ' + entry.ttns.join(', ') + '. ' + labels.error + (['HTTP 401', 'HTTP 403'].includes(labels.error) ? '. Перевірте API-ключ у Налаштуваннях → Rozetka Delivery.' : ''));
       } else if (entry.carrier === 'prom') {
@@ -837,13 +837,15 @@ router.post('/print-ttn', async (req, res) => {
             if (isPdfResponse(response)) buffer = await loadPdf(await response.buffer());
           } catch (_) { /* Запасне посилання замість пропуску етикетки. */ }
         }
-        if (buffer) buffers.push(buffer);
+        if (buffer) parts.push({ buffer, npLabel: false });
         else promLinks.push({ sdId: entry.sdId, ttn: entry.ttn, url: promStickerUrl(entry.promOrderId, entry.ttn) });
       }
     }
     let pdfBase64 = '';
-    if (buffers.length === 1) pdfBase64 = buffers[0].toString('base64');
-    else if (buffers.length > 1) pdfBase64 = (await mergePdfBuffers(buffers)).toString('base64');
+    if (parts.length && format === 'a4labels' && parts.some(p => p.npLabel)) {
+      pdfBase64 = (await composeA4Labels(parts)).toString('base64');
+    } else if (parts.length === 1) pdfBase64 = parts[0].buffer.toString('base64');
+    else if (parts.length > 1) pdfBase64 = (await mergePdfBuffers(parts.map(p => p.buffer))).toString('base64');
     if (manualCarrierOrders.length) messages.push('Потрібно перевірити або роздрукувати вручну: ' + manualCarrierOrders.join(', '));
     const npReport = npResults.map(({ ttn, accountName, error }) => ({ ttn, accountName, error }));
     res.json({ pdfBase64, promLinks, npReport, manualMessage: messages.join('\n') });
