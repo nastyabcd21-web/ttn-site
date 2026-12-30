@@ -66,3 +66,11 @@ CREATE TABLE IF NOT EXISTS novaposhta_accounts (
   key_fingerprint TEXT NOT NULL UNIQUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Supabase: app connects as the DB owner; deny access via public API roles by default.
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE warranty_config ENABLE ROW LEVEL SECURITY;
+ALTER TABLE product_warranty ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE novaposhta_accounts ENABLE ROW LEVEL SECURITY;
