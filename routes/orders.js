@@ -362,15 +362,25 @@ function isDropFieldEmpty(sdOrder) {
   return false;
 }
 
+// SalesDrive documents pagination.pageCount; do not request a non-existent page.
+function isLastSalesDrivePage(body, page, rowCount, pageLimit) {
+  const rawPageCount = body && body.pagination && body.pagination.pageCount;
+  const pageCount = Number(rawPageCount);
+  if (rawPageCount !== undefined && rawPageCount !== null && rawPageCount !== '' &&
+      Number.isInteger(pageCount) && pageCount >= 0) {
+    return page >= pageCount;
+  }
+  return rowCount < pageLimit;
+}
+
 // ======================= ІМПОРТ ЗАМОВЛЕНЬ ЗІ SALESDRIVE =======================
 
 router.post('/import', async (req, res) => {
   try {
     if (!SD_FORM_API_KEY) return res.status(500).json({ error: 'Не встановлено SALESDRIVE_FORM_API_KEY на сервері.' });
 
-    // SalesDrive повертає результати сторінками і, схоже, ігнорує наш параметр limit
-    // (завжди віддає максимум ~100 на сторінку) — тому орієнтуємось не на розмір
-    // запитаного ліміту, а тягнемо сторінки, поки не отримаємо ПОРОЖНЮ сторінку.
+    // SalesDrive повертає pagination.pageCount: після останньої сторінки
+    // не робимо зайвий запит, який може завершитися помилкою.
     const PAGE_LIMIT = 100;
     let page = 1;
     let sdOrders = [];
@@ -385,13 +395,21 @@ router.post('/import', async (req, res) => {
         headers: { 'Form-Api-Key': SD_FORM_API_KEY }
       });
       const rawText = await response.text();
-      if (!response.ok) return res.status(502).json({ error: `Помилка SalesDrive API: ${rawText.substring(0, 500)}` });
+      if (!response.ok) {
+        console.warn('SalesDrive import: HTTP', response.status, 'page', page);
+        return res.status(502).json({ error: `SalesDrive API: HTTP ${response.status}, сторінка ${page}. Перевірте доступ ключа або повторіть пізніше.` });
+      }
 
       let body;
       try { body = JSON.parse(rawText); } catch (e) {
-        return res.status(502).json({ error: `SalesDrive повернув не-JSON: ${rawText.substring(0, 300)}` });
+        console.warn('SalesDrive import: invalid JSON, page', page);
+        return res.status(502).json({ error: `SalesDrive повернув некоректну відповідь (сторінка ${page}).` });
       }
-      const pageOrders = body.data || body.orders || (Array.isArray(body) ? body : []);
+      if (!body || (body.status && body.status !== 'success')) {
+        console.warn('SalesDrive import: unsuccessful response, page', page);
+        return res.status(502).json({ error: `SalesDrive не підтвердив успішне завантаження (сторінка ${page}).` });
+      }
+      const pageOrders = body.data || body.orders || (Array.isArray(body) ? body : null);
       if (!Array.isArray(pageOrders)) {
         return res.status(502).json({ error: `Не знайдено масив замовлень. Ключі: ${Object.keys(body || {}).join(', ')}` });
       }
@@ -399,8 +417,11 @@ router.post('/import', async (req, res) => {
       if (pageOrders.length === 0) break; // порожня сторінка — дійшли до кінця
 
       sdOrders = sdOrders.concat(pageOrders);
+      if (isLastSalesDrivePage(body, page, pageOrders.length, PAGE_LIMIT)) break;
+      if (page >= 200) {
+        return res.status(502).json({ error: 'Імпорт перевищив 200 сторінок. Уточніть фільтр у SalesDrive.' });
+      }
       page++;
-      if (page > 200) break; // запобіжник від нескінченного циклу
     }
 
     let addedRows = 0;
@@ -432,6 +453,7 @@ router.post('/import', async (req, res) => {
         addedRows++;
       }
     }
+    console.info('SalesDrive import: orders', sdOrders.length, 'pages', page, 'skippedDrop', skippedDrop, 'addedRows', addedRows);
     res.json({ message: `Завантажено замовлень зі SalesDrive: ${sdOrders.length} (сторінок: ${page}, пропущено через поле "Дроп": ${skippedDrop}, з них видалено зі списку (були завантажені раніше): ${removedDrop}, нових рядків товарів: ${addedRows}).` });
   } catch (err) {
     console.error(err);
@@ -514,6 +536,7 @@ router.post('/refresh-names', async (req, res) => {
         }
         updatedOrders++;
       }
+      if (isLastSalesDrivePage(body, page, pageOrders.length, PAGE_LIMIT)) break;
       page++;
     }
 
