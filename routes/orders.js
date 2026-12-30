@@ -252,7 +252,7 @@ const SD_FORM_API_KEY = process.env.SALESDRIVE_FORM_API_KEY;
 const PULL_STATUS = process.env.SD_PULL_STATUS || '3';   // "На відправку"
 const DONE_STATUS = process.env.SD_DONE_STATUS || '11';  // "Роздруковано"
 
-const ROZETKA_API_TOKEN = process.env.ROZETKA_API_TOKEN;
+const ROZETKA_API_TOKEN = (process.env.ROZETKA_API_TOKEN || '').trim();
 const ROZETKA_API_BASE = process.env.ROZETKA_API_BASE || 'https://rz-delivery.rozetka.ua/api';
 
 const CARRIER_LABELS = {
@@ -282,6 +282,41 @@ router.get('/settings', async (req, res) => {
     console.error('Не вдалося прочитати кабінети НП:', err.code || err.name);
     res.status(500).json({ error: 'Не вдалося завантажити кабінети Нової пошти. Перевірте налаштування бази та секрет шифрування на сервері.' });
   }
+});
+
+// Ключ Rozetka Delivery спільний для авторизованих користувачів, як і кабінети НП.
+async function rozetkaConfig() {
+  const stored = await npAccounts.getRozetkaToken();
+  return { token: stored || ROZETKA_API_TOKEN, source: stored ? 'site' : ROZETKA_API_TOKEN ? 'environment' : 'none' };
+}
+function publicRozetka(config) {
+  return { configured: !!config.token, source: config.source };
+}
+function rozetkaSettingsError(res, err) {
+  console.error('Помилка налаштувань Rozetka Delivery:', err.code || err.name);
+  return res.status(500).json({ error: 'Не вдалося отримати або зберегти ключ Rozetka Delivery.' });
+}
+router.get('/settings/rozetka', async (req, res) => {
+  try { res.json(publicRozetka(await rozetkaConfig())); }
+  catch (err) { rozetkaSettingsError(res, err); }
+});
+router.put('/settings/rozetka', async (req, res) => {
+  const token = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+  if (!/^[!-~]{1,4096}$/.test(token)) {
+    return res.status(400).json({ error: 'Вставте API-ключ Rozetka Delivery без пробілів і префікса Bearer.' });
+  }
+  try {
+    await npAccounts.setRozetkaToken(token);
+    res.json({ configured: true, source: 'site', message: 'Ключ збережено. Перевірте його під час друку ТТН Rozetka Delivery.' });
+  } catch (err) { rozetkaSettingsError(res, err); }
+});
+router.delete('/settings/rozetka', async (req, res) => {
+  try {
+    await npAccounts.removeRozetkaToken();
+    res.json({ ...publicRozetka(await rozetkaConfig()), message: ROZETKA_API_TOKEN
+      ? 'Ключ сайту видалено. Використовується ключ із Render.'
+      : 'Ключ Rozetka Delivery видалено.' });
+  } catch (err) { rozetkaSettingsError(res, err); }
 });
 
 function accountInput(body = {}) {
@@ -664,7 +699,7 @@ async function mergePdfBuffers(buffers) {
 const ROZETKA_FETCH_TIMEOUT_MS = 20000;
 const ROZETKA_CHUNK_SIZE = 100;
 
-async function fetchRozetkaLabelsBulk(ttns) {
+async function fetchRozetkaLabelsBulk(ttns, token) {
   const params = new URLSearchParams();
   ttns.forEach((t) => params.append('id', t));
   const url = `${ROZETKA_API_BASE}/track/label?${params.toString()}`;
@@ -674,7 +709,7 @@ async function fetchRozetkaLabelsBulk(ttns) {
   try {
     const response = await fetch(url, {
       headers: {
-        Authorization: `Bearer ${ROZETKA_API_TOKEN}`,
+        Authorization: `Bearer ${token}`,
         'Content-Language': 'uk'
       },
       signal: controller.signal
@@ -766,20 +801,30 @@ router.post('/print-ttn', async (req, res) => {
       try { cookies = await getPromCookies(); }
       catch (_) { messages.push('Не вдалося увійти в Prom.ua. Використайте запасні посилання.'); }
     }
+    let rozetkaToken = '', rozetkaSettingsFailed = false;
+    if (entries.some(entry => entry.carrier === 'rozetka')) {
+      try { rozetkaToken = (await rozetkaConfig()).token; }
+      catch (err) {
+        console.error('Не вдалося прочитати ключ Rozetka Delivery:', err.code || err.name);
+        rozetkaSettingsFailed = true;
+      }
+    }
     for (const entry of entries) {
       if (entry.carrier === 'np') {
         const item = npByTtn.get(entry.ttn);
         if (item?.buffer) buffers.push(item.buffer);
       } else if (entry.carrier === 'rozetka') {
-        if (!ROZETKA_API_TOKEN) {
-          messages.push('Не встановлено ключ Rozetka Delivery: ' + entry.ttns.join(', '));
+        if (!rozetkaToken) {
+          messages.push((rozetkaSettingsFailed
+            ? 'Не вдалося прочитати ключ Rozetka Delivery. Перевірте налаштування: '
+            : 'Не встановлено ключ Rozetka Delivery. Додайте його в Налаштування → Rozetka Delivery: ') + entry.ttns.join(', '));
           continue;
         }
-        const labels = await fetchRozetkaLabelsBulk(entry.ttns);
+        const labels = await fetchRozetkaLabelsBulk(entry.ttns, rozetkaToken);
         if (labels.ok) {
           try { buffers.push(await loadPdf(labels.buffer)); }
           catch (_) { messages.push('Rozetka Delivery повернула некоректний PDF для: ' + entry.ttns.join(', ')); }
-        } else messages.push('Помилка Rozetka Delivery для: ' + entry.ttns.join(', ') + '. ' + labels.error);
+        } else messages.push('Помилка Rozetka Delivery для: ' + entry.ttns.join(', ') + '. ' + labels.error + (['HTTP 401', 'HTTP 403'].includes(labels.error) ? '. Перевірте API-ключ у Налаштуваннях → Rozetka Delivery.' : ''));
       } else if (entry.carrier === 'prom') {
         let buffer = null;
         if (cookies) {
