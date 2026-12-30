@@ -1,0 +1,40 @@
+name: TTN site checks
+
+on:
+  push:
+    branches:
+      - main
+      - fix/ci-render-autodeploy
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ttn-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Validate JavaScript syntax
+        run: |
+          for f in server.js routes/*.js db/*.js services/*.js public/app.js; do
+            node --check "$f" || exit 1
+          done
+      - name: Install Chromium for browser smoke test
+        run: npx playwright install --with-deps chromium
+      - name: Run tests
+        run: npm test
