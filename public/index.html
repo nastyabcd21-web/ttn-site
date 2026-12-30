@@ -41,6 +41,15 @@
     .modal-box .hint { font-size: 12px; color: #666; margin-bottom: 12px; }
     .product-row-item { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #eee; font-size: 13px; }
     .product-row-item input { width: auto; }
+    .modal-field { display:block; margin-top:12px; font-size:13px; font-weight:600; }
+    .modal-field input, .modal-field select { display:block; width:100%; padding:8px; margin-top:5px; border:1px solid #ccc; border-radius:4px; font-weight:400; }
+    .modal-actions button { padding:8px 12px; border:1px solid #ccc; border-radius:4px; cursor:pointer; }
+    .print-report { padding:11px 14px; margin-bottom:10px; background:#fff; border:1px solid #dadce0; border-radius:6px; font-size:13px; }
+    .print-report details { margin-top:6px; }
+    .print-report ul { max-height:240px; overflow:auto; padding-left:20px; }
+    .print-error { color:#a12521; }
+    #pdfDownload:not(:empty) { padding:8px 0 12px; font-size:14px; }
+    #pdfDownload a { color:#1a73e8; }
     .modal-actions { margin-top: 14px; display: flex; gap: 8px; justify-content: flex-end; }
   </style>
 </head>
@@ -65,6 +74,8 @@
       <input type="text" id="regLoginInput">
       <label>Пароль (мінімум 6 символів)</label>
       <input type="password" id="regPasswordInput">
+      <label>Код запрошення (для нових користувачів)</label>
+      <input type="password" id="regCodeInput" autocomplete="off">
       <button onclick="doRegister()">Зареєструватися</button>
       <div id="registerError"></div>
       <p style="text-align:center;font-size:13px;margin-top:14px;">
@@ -91,6 +102,9 @@
           <option value="invoice">Формат: Накладна (А4/А5)</option>
           <option value="label100">Формат: Наклейка 100х100</option>
         </select>
+        <select id="npPrintAccount" aria-label="Кабінет Нової пошти для друку">
+          <option value="">НП: автоматично (усі кабінети)</option>
+        </select>
         <button class="btn-secondary" id="printWarrantyBtn" onclick="printWarranty()">🎫 Друкувати талони (вибрані)</button>
         <button class="btn-secondary" onclick="openWarrantyModal()">⚙️ Гарантія по товарах</button>
         <button class="btn-danger" id="finishBtn" onclick="finishSelected()">✅ Завершити вибрані (статус + видалити)</button>
@@ -111,6 +125,8 @@
           <option value="sum">За сумою (спадання)</option>
         </select>
       </div>
+      <div id="pdfDownload"></div>
+      <div id="npPrintReport" class="print-report" hidden role="status"></div>
       <div id="orderStats" style="margin-bottom:10px;font-size:13px;color:#555;"></div>
       <table>
         <thead><tr>
@@ -136,17 +152,27 @@
 
   <div class="modal-overlay" id="settingsModalOverlay">
     <div class="modal-box">
-      <h3>Налаштування</h3>
-      <p class="hint">Ключ API Нової пошти. Поточний ключ: <b id="npKeyCurrent">…</b></p>
-      <input type="text" id="npKeyInput" placeholder="Вставте новий ключ Нової пошти" style="width:100%;box-sizing:border-box;padding:8px;" autocomplete="off">
-      <div id="settingsMsg" style="margin-top:8px;font-size:13px;"></div>
+      <h3>Кабінети Нової пошти</h3>
+      <p class="hint">Додайте окремі API-ключі до всіх кабінетів. Під час друку в режимі «Автоматично» сайт підбирає ключ до кожної ТТН. Ключі зберігаються на сервері й не відображаються повністю.</p>
+      <label class="modal-field">Виберіть кабінет
+        <select id="npAccountEdit" onchange="selectNpAccount()"><option value="">＋ Додати новий кабінет</option></select>
+      </label>
+      <label class="modal-field">Назва кабінету
+        <input type="text" id="npAccountName" maxlength="80" placeholder="Наприклад: Екватор" autocomplete="off">
+      </label>
+      <label class="modal-field">Ключ API Нової пошти
+        <input type="password" id="npKeyInput" maxlength="64" placeholder="Вставте API-ключ Нової пошти" autocomplete="new-password" spellcheck="false">
+      </label>
+      <p class="hint">Поточний ключ: <b id="npKeyCurrent">не вказано</b></p>
+      <div id="settingsMsg" role="status" style="margin-top:8px;font-size:13px;"></div>
       <div class="modal-actions">
+        <button class="btn-danger" id="npDeleteBtn" onclick="deleteNpAccount()" hidden>Видалити</button>
         <button class="btn-secondary" onclick="closeSettingsModal()">Закрити</button>
-        <button class="btn-primary" onclick="saveSettings()">Зберегти ключ</button>
+        <button class="btn-primary" id="npSaveBtn" onclick="saveSettings()">Додати кабінет</button>
       </div>
     </div>
   </div>
 
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>

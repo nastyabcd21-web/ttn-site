@@ -1,6 +1,7 @@
-let token = sessionStorage.getItem('sd_token')  null;
-let userName = sessionStorage.getItem('sd_name')  null;
+let token = sessionStorage.getItem('sd_token') || null;
+let userName = sessionStorage.getItem('sd_name') || null;
 let orders = [];
+let npAccounts = [];
 
 const STATUS_LABELS = { '3': 'На відправку', '11': 'Роздруковано' };
 
@@ -14,11 +15,11 @@ function toggleAuthMode() {
 }
 
 async function api(path, options = {}) {
-  const headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers  {});
+  const headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers || {});
   if (token) headers.Authorization = 'Bearer ' + token;
   const res = await fetch('/api' + path, Object.assign({}, options, { headers }));
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error  'Помилка сервера.');
+  if (!res.ok) throw new Error(data.error || 'Помилка сервера.');
   return data;
 }
 
@@ -53,7 +54,8 @@ async function doRegister() {
       body: JSON.stringify({
         login: document.getElementById('regLoginInput').value,
         password: document.getElementById('regPasswordInput').value,
-        displayName: document.getElementById('regNameInput').value
+        displayName: document.getElementById('regNameInput').value,
+        registrationCode: document.getElementById('regCodeInput').value
       })
     });
     onAuthSuccess(res);
@@ -63,7 +65,8 @@ async function doRegister() {
 }
 
 function doLogout() {
-  sessionStorage.clear();
+  sessionStorage.removeItem('sd_token');
+  sessionStorage.removeItem('sd_name');
   location.reload();
 }
 
@@ -72,6 +75,7 @@ function showApp() {
   document.getElementById('app').style.display = 'block';
   document.getElementById('userLabel').textContent = userName;
   loadOrders();
+  refreshNpAccounts().catch(() => {});
 }
 
 async function loadOrders() {
@@ -116,36 +120,36 @@ function sortedOrders() {
   const sortBy = document.getElementById('sortBy').value;
   const filterText = document.getElementById('filterText').value.trim().toLowerCase();
   const filterCarrier = document.getElementById('filterCarrier').value;
- let list = orders.slice();
-  if (filterCarrier) list = list.filter((o) => (o.carrierKey  o.carrier) === filterCarrier);
+  let list = orders.slice();
+  if (filterCarrier) list = list.filter((o) => (o.carrierKey || o.carrier) === filterCarrier);
   if (filterText) {
     list = list.filter((o) => {
-      const clientStr = ((o.lastName  '') + ' ' + (o.firstName  '')).toLowerCase();
+      const clientStr = ((o.lastName || '') + ' ' + (o.firstName || '')).toLowerCase();
       const productsStr = o.products.map((p) => p.name).join(', ').toLowerCase();
-      const ttnStr = String(o.ttn  '').toLowerCase();
-      return clientStr.indexOf(filterText) !== -1  productsStr.indexOf(filterText) !== -1  ttnStr.indexOf(filterText) !== -1;
+      const ttnStr = String(o.ttn || '').toLowerCase();
+      return clientStr.indexOf(filterText) !== -1 || productsStr.indexOf(filterText) !== -1 || ttnStr.indexOf(filterText) !== -1;
     });
   }
 
   if (sortBy === 'product') {
     // Спочатку товари, на які найбільше замовлень (за спаданням кількості),
     // а замовлення з однаковим товаром — групами, за алфавітом (для стабільності).
-    const counts = {};
+    const counts = Object.create(null);
     list.forEach((o) => {
-      const key = (o.products[0] && o.products[0].name)  '';
-      counts[key] = (counts[key]  0) + 1;
+      const key = (o.products[0] && o.products[0].name) || '';
+      counts[key] = (counts[key] || 0) + 1;
     });
     list.sort((a, b) => {
-      const keyA = (a.products[0] && a.products[0].name)  '';
-      const keyB = (b.products[0] && b.products[0].name)  '';
-      const diff = (counts[keyB]  0) - (counts[keyA]  0);
+      const keyA = (a.products[0] && a.products[0].name) || '';
+      const keyB = (b.products[0] && b.products[0].name) || '';
+      const diff = (counts[keyB] || 0) - (counts[keyA] || 0);
       if (diff !== 0) return diff;
       return keyA.localeCompare(keyB, 'uk');
     });
   } else if (sortBy === 'client') {
-    list.sort((a, b) => ((a.lastName  '') + ' ' + (a.firstName  '')).trim().localeCompare(((b.lastName  '') + ' ' + (b.firstName  '')).trim(), 'uk'));
+    list.sort((a, b) => ((a.lastName || '') + ' ' + (a.firstName || '')).trim().localeCompare(((b.lastName || '') + ' ' + (b.firstName || '')).trim(), 'uk'));
   } else if (sortBy === 'sum') {
-    list.sort((a, b) => (b.sum  0) - (a.sum  0));
+    list.sort((a, b) => (b.sum || 0) - (a.sum || 0));
   }
   return list;
 }
@@ -163,7 +167,7 @@ function updateOrderStats() {
   if (!statsEl) return;
   const total = document.querySelectorAll('#ordersBody .order-check').length;
   const selected = document.querySelectorAll('#ordersBody .order-check:checked').length;
-  statsEl.textContent = Замовлень у списку: ${total}. Відмічено: ${selected}.;
+  statsEl.textContent = `Замовлень у списку: ${total}. Відмічено: ${selected}.`;
 }
 
 function renderOrders() {
@@ -176,16 +180,19 @@ function renderOrders() {
   list.forEach((o) => {
     const tr = document.createElement('tr');
     const productsStr = o.products.map((p) => p.name + ' ×' + p.qty).join(', ');
-    const statusLabel = STATUS_LABELS[String(o.status)]  (o.status  '');
+    const statusLabel = STATUS_LABELS[String(o.status)] || (o.status || '');
 
-    let html = '<td class="checkbox-cell"><input type="checkbox" class="order-check" data-id="' + o.sdId + '"></td>';
-    html += '<td>' + (o.lastName  '') + ' ' + (o.firstName  '') + '</td>';
-    html += '<td>' + productsStr + '</td>';
-    html += '<td>' + o.sum + '</td>';
-    html += '<td>' + (o.ttn  '—') + '</td>';
-    html += '<td>' + (o.carrierLabel  '—') + '</td>';
-    html += '<td>' + statusLabel + '</td>';
-    tr.innerHTML = html;
+    const checkCell = tr.insertCell();
+    checkCell.className = 'checkbox-cell';
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.className = 'order-check';
+    check.dataset.id = o.sdId;
+    checkCell.appendChild(check);
+    for (const value of [(o.lastName || '') + ' ' + (o.firstName || ''), productsStr, o.sum,
+      o.ttn || '—', o.carrierLabel || '—', statusLabel]) {
+      tr.insertCell().textContent = String(value ?? '');
+    }
     body.appendChild(tr);
   });
 
@@ -195,25 +202,79 @@ function renderOrders() {
 function getSelectedIds() {
   return Array.from(document.querySelectorAll('.order-check:checked')).map((el) => el.dataset.id);
 }
- async function printSelectedTtn() {
+function beginPdfPrint() {
+  const popup = window.open('', '_blank');
+  if (popup) {
+    popup.opener = null;
+    popup.document.body.textContent = 'Готуємо PDF…';
+  }
+  return popup;
+}
+function publishPdf(base64, popup, filename) {
+  const box = document.getElementById('pdfDownload');
+  box.replaceChildren();
+  if (!base64) {
+    if (popup && !popup.closed) popup.close();
+    if (box.dataset.url) URL.revokeObjectURL(box.dataset.url);
+    delete box.dataset.url;
+    return;
+  }
+  const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], {type: 'application/pdf'}));
+  const a = document.createElement('a');
+  a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.download = filename;
+  a.textContent = '⬇ Завантажити готовий PDF';
+  box.appendChild(a);
+  if (popup && !popup.closed) popup.location.href = url;
+  // Залишаємо посилання, навіть якщо браузер заблокував нову вкладку.
+  if (box.dataset.url) URL.revokeObjectURL(box.dataset.url);
+  box.dataset.url = url;
+}
+
+function showNpPrintReport(report = []) {
+  const box = document.getElementById('npPrintReport');
+  box.replaceChildren();
+  box.hidden = !report.length;
+  if (!report.length) return;
+  const failed = report.filter(item => item.error);
+  const title = document.createElement('strong');
+  title.textContent = `Нова пошта: готово ${report.length - failed.length} з ${report.length}. Не надруковано: ${failed.length}.`;
+  box.appendChild(title);
+  const details = document.createElement('details');
+  details.open = !!failed.length;
+  const summary = document.createElement('summary');
+  summary.textContent = 'Результат по кожній ТТН';
+  details.appendChild(summary);
+  const list = document.createElement('ul');
+  report.forEach(item => {
+    const li = document.createElement('li');
+    li.textContent = item.ttn + ' — ' + (item.error || item.accountName || 'Готово');
+    if (item.error) li.className = 'print-error';
+    list.appendChild(li);
+  });
+  details.appendChild(list);
+  box.appendChild(details);
+}
+
+async function printSelectedTtn() {
   const ids = getSelectedIds();
   if (!ids.length) { alert('Виберіть хоча б одне замовлення.'); return; }
   const format = document.getElementById('printFormat').value;
+  const npAccountId = document.getElementById('npPrintAccount').value;
   const btn = document.getElementById('printTtnBtn');
+  const popup = beginPdfPrint();
   btn.disabled = true; btn.textContent = 'Готуємо PDF…';
   try {
-    const res = await api('/orders/print-ttn', { method: 'POST', body: JSON.stringify({ sdIds: ids, format }) });
-    if (res.pdfBase64) {
-      const byteChars = atob(res.pdfBase64);
-      const byteNumbers = new Array(byteChars.length);
-      for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
-      const blob = new Blob([new Uint8Array(byteNumbers)], { type: 'application/pdf' });
-      const url = URL.createObjectURL(blob);
-      window.open(url, '_blank');
-    }
-    showPromLinks(res.promLinks  []);
+    showNpPrintReport();
+    showPromLinks([]);
+    const res = await api('/orders/print-ttn', { method: 'POST', body: JSON.stringify({ sdIds: ids, format, npAccountId }) });
+    publishPdf(res.pdfBase64, popup, 'TTN.pdf');
+    showNpPrintReport(res.npReport || []);
+    showPromLinks(res.promLinks || []);
     if (res.manualMessage) alert(res.manualMessage);
+    if (!res.pdfBase64 && !(res.npReport || []).length && !(res.promLinks || []).length && !res.manualMessage) alert('Немає готових файлів для друку.');
   } catch (err) {
+    if (popup && !popup.closed) popup.close();
     alert('Помилка: ' + err.message);
   } finally {
     btn.disabled = false; btn.textContent = '🖨 Друкувати ТТН (вибрані)';
@@ -252,21 +313,16 @@ function showPromLinks(links) {
 }
 
 async function printWarranty() {
-  const ids = getSelectedIds(); // у тому ж порядку, що й на екрані/у ТТН
+  const ids = getSelectedIds();
   if (!ids.length) { alert('Виберіть хоча б одне замовлення.'); return; }
   const btn = document.getElementById('printWarrantyBtn');
+  const popup = beginPdfPrint();
   btn.disabled = true; btn.textContent = 'Готуємо PDF…';
   try {
     const res = await api('/orders/print-warranty', { method: 'POST', body: JSON.stringify({ sdIds: ids }) });
-    if (res.pdfBase64) {
-      const byteChars = atob(res.pdfBase64);
-      const byteNumbers = new Array(byteChars.length);
-      for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
-      const blob = new Blob([new Uint8Array(byteNumbers)], { type: 'application/pdf' });
-      const url = URL.createObjectURL(blob);
-      window.open(url, '_blank');
-    }
+    publishPdf(res.pdfBase64, popup, 'warranty.pdf');
   } catch (err) {
+    if (popup && !popup.closed) popup.close();
     alert('Помилка: ' + err.message);
   } finally {
     btn.disabled = false; btn.textContent = '🎫 Друкувати талони (вибрані)';
@@ -279,20 +335,26 @@ async function openWarrantyModal() {
   listEl.textContent = 'Завантаження…';
   try {
     const res = await api('/orders/products');
-    const products = res.products  [];
+    const products = res.products || [];
     if (!products.length) {
       listEl.innerHTML = '<p style="color:#888;">Товарів поки немає — спочатку завантажте замовлення.</p>';
       return;
  }
-    listEl.innerHTML = products.map((p, idx) => (
-      '<label class="product-row-item">' +
-        '<input type="checkbox" class="product-warranty-check" data-key="' + idx + '" ' + (p.isWarranty ? 'checked' : '') + '>' +
-        '<span>' + p.key + '</span>' +
-      '</label>'
-    )).join('');
+    listEl.replaceChildren();
+    products.forEach((product, idx) => {
+      const label = document.createElement('label');
+      label.className = 'product-row-item';
+      const input = document.createElement('input');
+      input.type = 'checkbox'; input.className = 'product-warranty-check'; input.dataset.key = idx;
+      input.checked = !!product.isWarranty;
+      const text = document.createElement('span');
+      text.textContent = product.key;
+      label.append(input, text);
+      listEl.appendChild(label);
+    });
     listEl.dataset.productsJson = JSON.stringify(products.map((p) => p.key));
   } catch (err) {
-    listEl.innerHTML = '<p style="color:#c00;">Помилка завантаження: ' + err.message + '</p>';
+    listEl.textContent = 'Помилка завантаження: ' + err.message;
   }
 }
 
@@ -343,39 +405,87 @@ async function clearSelected() {
 }
 
 
-// ===== Налаштування (ключ Нової пошти) =====
+// ===== Кабінети Нової пошти =====
+function renderAccountSelects(selectedId = '') {
+  const printSelect = document.getElementById('npPrintAccount');
+  const previousPrint = printSelect.value;
+  const manage = document.getElementById('npAccountEdit');
+  printSelect.replaceChildren(new Option('НП: автоматично (усі кабінети)', ''));
+  manage.replaceChildren(new Option('＋ Додати новий кабінет', ''));
+  npAccounts.forEach(account => {
+    printSelect.add(new Option(account.name, account.id));
+    manage.add(new Option(account.name + ' (' + account.keyMasked + ')', account.id));
+  });
+  printSelect.value = npAccounts.some(a => a.id === previousPrint) ? previousPrint : '';
+  manage.value = npAccounts.some(a => a.id === selectedId) ? selectedId : '';
+  selectNpAccount();
+}
+
+async function refreshNpAccounts(selectedId = '') {
+  const res = await api('/orders/settings');
+  npAccounts = res.accounts || [];
+  renderAccountSelects(selectedId);
+}
+
+function selectNpAccount() {
+  const id = document.getElementById('npAccountEdit').value;
+  const account = npAccounts.find(a => a.id === id);
+  document.getElementById('npAccountName').value = account?.name || '';
+  document.getElementById('npKeyCurrent').textContent = account ? account.keyMasked : 'не вказано';
+  const key = document.getElementById('npKeyInput');
+  key.value = '';
+  key.placeholder = account ? 'Залиште порожнім, якщо ключ не змінюється' : 'Вставте API-ключ Нової пошти';
+  document.getElementById('npDeleteBtn').hidden = !account;
+  document.getElementById('npSaveBtn').textContent = account ? 'Зберегти зміни' : 'Додати кабінет';
+}
+
+function settingsMessage(text, error = false) {
+  const msg = document.getElementById('settingsMsg');
+  msg.textContent = text;
+  msg.style.color = error ? '#c0392b' : '#23764b';
+}
+function settingsBusy(busy) {
+  ['npSaveBtn', 'npDeleteBtn', 'npAccountEdit', 'npAccountName', 'npKeyInput'].forEach(id => {
+    document.getElementById(id).disabled = busy;
+  });
+}
 async function openSettingsModal() {
   document.getElementById('settingsModalOverlay').classList.add('active');
-  document.getElementById('npKeyInput').value = '';
-  document.getElementById('settingsMsg').textContent = '';
-  document.getElementById('npKeyCurrent').textContent = '…';
-  try {
-    const res = await api('/orders/settings');
-    document.getElementById('npKeyCurrent').textContent = res.hasKey ? res.novaposhtaKeyMasked : 'не вказано';
-  } catch (e) {
-    document.getElementById('npKeyCurrent').textContent = 'помилка';
-    document.getElementById('settingsMsg').style.color = '#c0392b';
-    document.getElementById('settingsMsg').textContent = e.message;
-  }
+  settingsBusy(true);
+  settingsMessage('Завантаження…');
+  try { await refreshNpAccounts(); settingsMessage(''); }
+  catch (e) { settingsMessage(e.message, true); }
+  finally { settingsBusy(false); }
 }
-
 function closeSettingsModal() {
+  document.getElementById('npKeyInput').value = '';
   document.getElementById('settingsModalOverlay').classList.remove('active');
 }
-
 async function saveSettings() {
-  const msg = document.getElementById('settingsMsg');
-  const key = document.getElementById('npKeyInput').value.trim();
-  msg.style.color = '#555';
-  msg.textContent = 'Перевіряю й зберігаю…';
+  const id = document.getElementById('npAccountEdit').value;
+  const name = document.getElementById('npAccountName').value.trim();
+  const apiKey = document.getElementById('npKeyInput').value.trim();
+  if (!name || (!id && !apiKey)) { settingsMessage('Вкажіть назву кабінету та API-ключ.', true); return; }
+  settingsBusy(true);
+  settingsMessage('Перевіряю й зберігаю…');
   try {
-    const res = await api('/orders/settings', { method: 'PUT', body: JSON.stringify({ novaposhtaKey: key }) });
-    document.getElementById('npKeyCurrent').textContent = res.novaposhtaKeyMasked;
+    const path = '/orders/settings/novaposhta' + (id ? '/' + encodeURIComponent(id) : '');
+    const res = await api(path, { method: id ? 'PUT' : 'POST', body: JSON.stringify({ name, apiKey }) });
     document.getElementById('npKeyInput').value = '';
-    msg.style.color = '#27ae60';
-    msg.textContent = res.message;
-  } catch (e) {
-    msg.style.color = '#c0392b';
-    msg.textContent = e.message;
-  }
+    await refreshNpAccounts(res.account.id);
+    settingsMessage(res.message);
+  } catch (e) { settingsMessage(e.message, true); }
+  finally { settingsBusy(false); }
+}
+async function deleteNpAccount() {
+  const id = document.getElementById('npAccountEdit').value;
+  const account = npAccounts.find(a => a.id === id);
+  if (!account || !confirm('Видалити кабінет «' + account.name + '» зі списку друку?')) return;
+  settingsBusy(true);
+  try {
+    const res = await api('/orders/settings/novaposhta/' + encodeURIComponent(id), { method: 'DELETE' });
+    await refreshNpAccounts();
+    settingsMessage(res.message);
+  } catch (e) { settingsMessage(e.message, true); }
+  finally { settingsBusy(false); }
 }

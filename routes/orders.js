@@ -6,6 +6,12 @@ const pool = require('../db/pool');
 const { authMiddleware } = require('./auth');
 const assets = require('../assets');
 const { getPromCookies } = require('../promAuth');
+const { createAccountStore, publicAccount } = require('../services/novaposhta-accounts');
+const { printNovaPoshtaDocuments, validateApiKey, loadPdf } = require('../services/novaposhta-print');
+const npAccounts = createAccountStore(pool, {
+  secret: process.env.NP_KEYS_ENCRYPTION_SECRET || process.env.JWT_SECRET,
+  legacyKey: process.env.NOVAPOSHTA_API_KEY
+});
 
 const router = express.Router();
 
@@ -236,7 +242,7 @@ function layoutWarrantyTalon(doc, x, y, width, scale, draw) {
 // --- Список товарів, для яких вручну позначено "друкувати гарантію" ---
 async function getProductWarrantyMap() {
   const result = await pool.query('SELECT product_key, is_warranty FROM product_warranty');
-  const map = {};
+  const map = Object.create(null);
   for (const row of result.rows) map[row.product_key] = row.is_warranty;
   return map;
 }
@@ -246,30 +252,9 @@ const SD_FORM_API_KEY = process.env.SALESDRIVE_FORM_API_KEY;
 const PULL_STATUS = process.env.SD_PULL_STATUS || '3';   // "На відправку"
 const DONE_STATUS = process.env.SD_DONE_STATUS || '11';  // "Роздруковано"
 
-// ===== Налаштування, які можна змінювати прямо на сайті (ключі API) =====
-// Значення з бази мають пріоритет; якщо в базі нічого немає — береться змінна середовища з Render.
-let settingsTableReady = false;
-async function ensureSettingsTable() {
-  if (settingsTableReady) return;
-  await pool.query('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT \'\', updated_at TIMESTAMPTZ DEFAULT now())');
-  settingsTableReady = true;
-}
-async function getSetting(name) {
-  try {
-    await ensureSettingsTable();
-    const r = await pool.query('SELECT value FROM app_settings WHERE key = $1', [name]);
-    if (r.rows.length && r.rows[0].value) return r.rows[0].value;
-  } catch (e) { console.error('getSetting', e.message); }
-  return process.env[name] || '';
-}
-function maskKey(k) {
-  if (!k) return '';
-  return k.length <= 8 ? '••••' : '••••••••' + k.slice(-4);
-}
 const ROZETKA_API_TOKEN = process.env.ROZETKA_API_TOKEN;
 const ROZETKA_API_BASE = process.env.ROZETKA_API_BASE || 'https://rz-delivery.rozetka.ua/api';
 
-const AUTO_PRINT_CARRIERS = ['novaposhta', 'rozetkaDelivery'];
 const CARRIER_LABELS = {
   novaposhta: 'Нова пошта',
   ukrposhta: 'Укрпошта',
@@ -288,47 +273,76 @@ function carrierKeyFor(carrier, ttn) {
 
 router.use(authMiddleware);
 
+// Повертаємо тільки назви, ID та маски ключів. Повні ключі залишаються на сервері.
 router.get('/settings', async (req, res) => {
   try {
-    const key = await getSetting('NOVAPOSHTA_API_KEY');
-    res.json({ novaposhtaKeyMasked: maskKey(key), hasKey: !!key });
+    const accounts = (await npAccounts.list()).map(publicAccount);
+    res.json({ accounts });
   } catch (err) {
-    res.status(500).json({ error: 'Помилка читання налаштувань: ' + err.message });
+    console.error('Не вдалося прочитати кабінети НП:', err.code || err.name);
+    res.status(500).json({ error: 'Не вдалося завантажити кабінети Нової пошти. Перевірте налаштування бази та секрет шифрування на сервері.' });
   }
 });
 
-router.put('/settings', async (req, res) => {
-  try {
-    const newKey = String((req.body && req.body.novaposhtaKey) || '').trim();
-    if (!newKey) return res.status(400).json({ error: 'Введіть ключ Нової пошти.' });
-    if (!/^[A-Za-z0-9]{16,64}$/.test(newKey)) return res.status(400).json({ error: 'Ключ має містити лише латинські літери й цифри (без пробілів). Скопіюйте його ще раз.' });
+function accountInput(body = {}) {
+  return {
+    name: typeof body.name === 'string' ? body.name.trim() : '',
+    apiKey: typeof body.apiKey === 'string' ? body.apiKey.trim() : ''
+  };
+}
 
-    // Перевіряємо ключ запитом до API Нової пошти — щоб не зберегти хибний.
-    try {
-      const check = await fetch('https://api.novaposhta.ua/v2.0/json/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey: newKey, modelName: 'Common', calledMethod: 'getTimeIntervals', methodProperties: { RecipientCityRef: '8d5a980d-391c-11dd-90d9-001a92567626' } })
-      });
-      const body = await check.json();
-      if (body && body.success === false) {
-        const msg = (body.errors && body.errors[0]) || 'невідома помилка';
-        return res.status(400).json({ error: 'Нова пошта не прийняла цей ключ (' + msg + '). Ключ не збережено.' });
-      }
-    } catch (e) {
-      // Немає зв'язку з API НП — зберігаємо без перевірки.
-    }
-
-    await ensureSettingsTable();
-    await pool.query(
-      "INSERT INTO app_settings (key, value, updated_at) VALUES ('NOVAPOSHTA_API_KEY', $1, now()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
-      [newKey]
-    );
-    res.json({ message: 'Ключ Нової пошти збережено.', novaposhtaKeyMasked: maskKey(newKey) });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Помилка збереження ключа: ' + err.message });
+async function checkAccountInput(req, res, isNew) {
+  const input = accountInput(req.body);
+  if (!input.name || input.name.length > 80) {
+    res.status(400).json({ error: 'Вкажіть назву кабінету (від 1 до 80 символів).' });
+    return null;
   }
+  if (isNew || input.apiKey) {
+    if (!/^[A-Za-z0-9]{16,64}$/.test(input.apiKey)) {
+      res.status(400).json({ error: 'Вкажіть API-ключ Нової пошти (латинські літери та цифри, без пробілів).' });
+      return null;
+    }
+    const result = await validateApiKey(input.apiKey);
+    if (!result.ok) {
+      res.status(result.unavailable ? 502 : 400).json({ error: result.unavailable
+        ? 'Нова пошта тимчасово недоступна. Спробуйте ще раз; ключ не збережено.'
+        : 'Нова пошта не прийняла ключ або не надала доступ до кабінету. Ключ не збережено.' });
+      return null;
+    }
+  }
+  return input;
+}
+
+function accountError(res, err) {
+  if (err.code === '23505') return res.status(409).json({ error: 'Такий ключ уже додано до іншого кабінету.' });
+  console.error('Помилка налаштувань кабінету НП:', err.code || err.name);
+  return res.status(500).json({ error: 'Не вдалося зберегти зміни до кабінетів Нової пошти.' });
+}
+
+router.post('/settings/novaposhta', async (req, res) => {
+  try {
+    const input = await checkAccountInput(req, res, true);
+    if (!input) return;
+    const account = await npAccounts.add(input.name, input.apiKey);
+    res.status(201).json({ message: 'Кабінет додано.', account: publicAccount(account) });
+  } catch (err) { accountError(res, err); }
+});
+
+router.put('/settings/novaposhta/:id', async (req, res) => {
+  try {
+    const input = await checkAccountInput(req, res, false);
+    if (!input) return;
+    const account = await npAccounts.update(req.params.id, input.name, input.apiKey);
+    if (!account) return res.status(404).json({ error: 'Кабінет не знайдено. Оновіть налаштування.' });
+    res.json({ message: 'Кабінет оновлено.', account: publicAccount(account) });
+  } catch (err) { accountError(res, err); }
+});
+
+router.delete('/settings/novaposhta/:id', async (req, res) => {
+  try {
+    if (!(await npAccounts.remove(req.params.id))) return res.status(404).json({ error: 'Кабінет не знайдено.' });
+    res.json({ message: 'Кабінет видалено.' });
+  } catch (err) { accountError(res, err); }
 });
 
 // Технічна назва поля "Дроп" у SalesDrive — виявлена в коді, що створює замовлення.
@@ -580,7 +594,7 @@ function mapSalesDriveOrder(sdOrder) {
 router.get('/', async (req, res) => {
   try {
     const result = await pool.query('SELECT * FROM orders ORDER BY id ASC');
-    const groups = {};
+    const groups = Object.create(null);
     const order = [];
     for (const row of result.rows) {
       if (!groups[row.sd_id]) {
@@ -608,8 +622,6 @@ router.get('/', async (req, res) => {
 
 // ======================= ДРУК ТТН (НОВА ПОШТА) =======================
 
-const NP_PRINT_METHODS = { invoice: 'printDocument', label100: 'printMarking100x100' };
-
 // Об'єднує кілька готових PDF-файлів (як Buffer/Uint8Array) в один, зберігаючи порядок.
 async function mergePdfBuffers(buffers) {
   const merged = await PDFLibDocument.create();
@@ -629,12 +641,6 @@ async function mergePdfBuffers(buffers) {
 const ROZETKA_FETCH_TIMEOUT_MS = 20000;
 const ROZETKA_CHUNK_SIZE = 100;
 
-function chunkArray(arr, size) {
-  const chunks = [];
-  for (let i = 0; i < arr.length; i += size) chunks.push(arr.slice(i, i + size));
-  return chunks;
-}
-
 async function fetchRozetkaLabelsBulk(ttns) {
   const params = new URLSearchParams();
   ttns.forEach((t) => params.append('id', t));
@@ -652,19 +658,19 @@ async function fetchRozetkaLabelsBulk(ttns) {
     });
     const rawText = await response.text();
     if (!response.ok) {
-      return { ok: false, error: `HTTP ${response.status} — ${rawText.substring(0, 300)}` };
+      return { ok: false, error: `HTTP ${response.status}` };
     }
     let body = null;
     try { body = JSON.parse(rawText); } catch (e) {
-      return { ok: false, error: `Відповідь не JSON — ${rawText.substring(0, 300)}` };
+      return { ok: false, error: 'Відповідь не JSON' };
     }
     const labelBase64 = body && body.data && body.data.label;
     if (!labelBase64) {
-      return { ok: false, error: `Відповідь без поля data.label — ${JSON.stringify(body).substring(0, 300)}` };
+      return { ok: false, error: 'Відповідь без поля data.label' };
     }
     return { ok: true, buffer: Buffer.from(labelBase64, 'base64') };
   } catch (e) {
-    const reason = e.name === 'AbortError' ? `тайм-аут ${ROZETKA_FETCH_TIMEOUT_MS}мс` : e.message;
+    const reason = e.name === 'AbortError' ? `тайм-аут ${ROZETKA_FETCH_TIMEOUT_MS}мс` : 'помилка з’єднання';
     return { ok: false, error: reason };
   } finally {
     clearTimeout(timeout);
@@ -673,164 +679,110 @@ async function fetchRozetkaLabelsBulk(ttns) {
 
 router.post('/print-ttn', async (req, res) => {
   try {
-    const { sdIds, format } = req.body;
+    const { sdIds, format = 'invoice', npAccountId = '' } = req.body || {};
     if (!Array.isArray(sdIds) || !sdIds.length) return res.status(400).json({ error: 'Виберіть хоча б одне замовлення.' });
+    if (!['invoice', 'label100'].includes(format)) return res.status(400).json({ error: 'Невідомий формат друку.' });
+    if (typeof npAccountId !== 'string') return res.status(400).json({ error: 'Некоректний кабінет Нової пошти.' });
 
+    const selectedIds = [...new Set(sdIds.map(String))];
     const result = await pool.query(
-      'SELECT DISTINCT ON (sd_id) sd_id, ttn, carrier, prom_order_id FROM orders WHERE sd_id = ANY($1)',
-      [sdIds]
+      'SELECT DISTINCT ON (sd_id) sd_id, ttn, carrier, prom_order_id FROM orders WHERE sd_id = ANY($1) ORDER BY sd_id, id',
+      [selectedIds]
     );
-
-    // SQL "WHERE sd_id = ANY(...)" НЕ гарантує порядок рядків — тому будуємо мапу
-    // і потім проходимо по sdIds у ТОМУ порядку, в якому їх передав фронтенд
-    // (тобто в порядку, як замовлення відсортовані/вибрані на екрані).
-    const rowsBySdId = {};
-    for (const row of result.rows) rowsBySdId[row.sd_id] = row;
-
-    const npTtns = [];
-    const rozetkaTtns = [];
-    const promOrdersToFetch = []; // { sdId, ttn, promOrderId } — етикетка через логін на prom.ua
-    const manualCarrierOrders = [];
-    const promLinks = []; // кнопки-посилання на ярлики з prom.ua (Rozetka Delivery PRM- та Укрпошта)
-    for (const sdId of sdIds) {
-      const row = rowsBySdId[sdId];
-      if (!row) continue;
-      const ttnTrimmed = row.ttn ? String(row.ttn).trim() : '';
-      // ТТН з префіксом "PRM-" — це замовлення, створені на сайті Prom.ua
-      // (інший обліковий запис у Rozetka Delivery). Наш API-токен їх не бачить,
-      // тому такі етикетки отримуємо через логін-автоматизацію на my.prom.ua,
-      // а якщо не вдалось (немає prom_order_id або помилка) — у список "друкувати вручну".
-      const isPromOrder = /^PRM-/i.test(ttnTrimmed);
-      if (row.carrier === 'rozetkaDelivery' && isPromOrder) {
-        if (row.prom_order_id) {
-          promOrdersToFetch.push({ sdId: row.sd_id, ttn: ttnTrimmed, promOrderId: row.prom_order_id });
-        } else {
-          manualCarrierOrders.push(`${row.sd_id} (Rozetka Delivery через Prom.ua — невідомий ID замовлення на prom.ua, оновіть список)`);
-        }
-      } else if (row.carrier === 'ukrposhta' && row.prom_order_id && ttnTrimmed) {
-        promLinks.push({ sdId: row.sd_id, ttn: ttnTrimmed, url: promUkrposhtaUrl(row.prom_order_id) });
-      } else if (AUTO_PRINT_CARRIERS.indexOf(row.carrier) === -1) {
+    const rowsBySdId = new Map(result.rows.map(row => [String(row.sd_id), row]));
+    // Кожен блок PDF займає своє місце в порядку таблиці; однакові номери не дублюємо.
+    const entries = [], npTtns = [], manualCarrierOrders = [], promLinks = [], messages = [];
+    const seen = new Set();
+    for (const sdId of selectedIds) {
+      const row = rowsBySdId.get(sdId);
+      if (!row) { manualCarrierOrders.push(sdId + ' (замовлення вже відсутнє)'); continue; }
+      const ttn = String(row.ttn || '').trim();
+      if (!ttn) { manualCarrierOrders.push(sdId + ' (немає ТТН)'); continue; }
+      const duplicateKey = row.carrier + ':' + ttn;
+      if (seen.has(duplicateKey)) continue;
+      seen.add(duplicateKey);
+      if (row.carrier === 'novaposhta') {
+        npTtns.push(ttn);
+        entries.push({ carrier: 'np', ttn });
+      } else if (row.carrier === 'rozetkaDelivery' && /^PRM-/i.test(ttn)) {
+        if (row.prom_order_id) entries.push({ carrier: 'prom', sdId, ttn, promOrderId: row.prom_order_id });
+        else manualCarrierOrders.push(sdId + ' (Rozetka Delivery через Prom.ua — невідомий ID, оновіть список)');
+      } else if (row.carrier === 'rozetkaDelivery') {
+        // Для Rozetka використовуємо наявний пакетний API, але лише для сусідніх
+        // рядків: він більше не переставляє всі етикетки після Нової пошти.
+        const previous = entries[entries.length - 1];
+        if (previous?.carrier === 'rozetka' && previous.ttns.length < ROZETKA_CHUNK_SIZE) previous.ttns.push(ttn);
+        else entries.push({ carrier: 'rozetka', ttns: [ttn] });
+      } else if (row.carrier === 'ukrposhta' && row.prom_order_id) {
+        promLinks.push({ sdId, ttn, url: promUkrposhtaUrl(row.prom_order_id) });
+      } else {
         const label = CARRIER_LABELS[row.carrier] || row.carrier || 'невідомий перевізник';
-        manualCarrierOrders.push(`${row.sd_id} (${label})`);
-      } else if (ttnTrimmed && row.carrier === 'novaposhta') {
-        npTtns.push(ttnTrimmed);
-      } else if (ttnTrimmed && row.carrier === 'rozetkaDelivery') {
-        rozetkaTtns.push(ttnTrimmed);
+        manualCarrierOrders.push(sdId + ' (' + label + ')');
       }
     }
 
-    if (!npTtns.length && !rozetkaTtns.length && !promOrdersToFetch.length && !promLinks.length && !manualCarrierOrders.length) {
-      return res.status(400).json({ error: 'У вибраних замовленнях немає номерів ТТН.' });
-    }
-
-    const NOVAPOSHTA_API_KEY = await getSetting('NOVAPOSHTA_API_KEY');
-    if (npTtns.length && !NOVAPOSHTA_API_KEY) return res.status(500).json({ error: 'Не вказано ключ Нової пошти — натисніть «⚙️ Налаштування» вгорі сторінки.' });
-    if (rozetkaTtns.length && !ROZETKA_API_TOKEN) return res.status(500).json({ error: 'Не встановлено ROZETKA_API_TOKEN на сервері.' });
-
-    let npBuffer = null;
+    let npResults = [];
     if (npTtns.length) {
-      const npMethod = NP_PRINT_METHODS[format] || NP_PRINT_METHODS.invoice;
-      const fetchUrl = format === 'label100'
-        ? `https://my.novaposhta.ua/orders/printMarking100x100/orders/${npTtns.join(',')}/type/pdf/zebra/zebra/apiKey/${NOVAPOSHTA_API_KEY}`
-        : `https://my.novaposhta.ua/orders/${npMethod}/orders/${npTtns.join(',')}/type/pdf/apiKey/${NOVAPOSHTA_API_KEY}`;
-
-      const npResponse = await fetch(fetchUrl);
-      if (!npResponse.ok) {
-        const text = await npResponse.text();
-        return res.status(502).json({ error: 'Помилка Нової пошти при друку ТТН: ' + text.substring(0, 300) });
-      }
-      npBuffer = await npResponse.buffer();
-    }
-
-    let rozetkaBuffer = null;
-    let rozetkaError = '';
-    if (rozetkaTtns.length) {
-      const ttnChunks = chunkArray(rozetkaTtns, ROZETKA_CHUNK_SIZE);
-      const rozetkaBuffers = [];
-      const rozetkaErrors = [];
-      for (const chunk of ttnChunks) {
-        const result = await fetchRozetkaLabelsBulk(chunk);
-        if (result.ok) {
-          rozetkaBuffers.push(result.buffer);
-        } else {
-          rozetkaErrors.push(`ТТН ${chunk[0]}…${chunk[chunk.length - 1]} (${chunk.length} шт.): ${result.error}`);
+      try {
+        let accounts = await npAccounts.list();
+        if (npAccountId) {
+          accounts = accounts.filter(a => a.id === npAccountId);
+          if (!accounts.length) return res.status(400).json({ error: 'Вибраний кабінет Нової пошти більше не існує. Оновіть налаштування.' });
         }
+        npResults = await printNovaPoshtaDocuments(npTtns, accounts, format);
+      } catch (err) {
+        console.error('Не вдалося прочитати ключі НП:', err.code || err.name);
+        npResults = npTtns.map(ttn => ({ ttn, error: 'Не вдалося отримати налаштування кабінетів Нової пошти.' }));
       }
-      if (rozetkaBuffers.length === 1) {
-        rozetkaBuffer = rozetkaBuffers[0];
-      } else if (rozetkaBuffers.length > 1) {
-        rozetkaBuffer = await mergePdfBuffers(rozetkaBuffers);
-      }
-      if (rozetkaErrors.length) rozetkaError = rozetkaErrors.join(' | ');
     }
-
-    // Етикетки з Prom.ua: сервер входить на prom.ua і качає PDF. Що не вдалось — віддаємо посиланнями.
-    let promBuffer = null;
-    let promError = '';
-    if (promOrdersToFetch.length) {
-      const promBuffers = [];
-      let cookies = null;
-      // Автовхід на prom.ua вимкнено за замовчуванням: prom.ua блокує вхід з сервера
-      // (перевірка "ви не робот"). Лишаємо лише посилання. Увімкнути: PROM_AUTO_LOGIN=1.
-      const autoLogin = process.env.PROM_AUTO_LOGIN === '1';
-      if (autoLogin) {
-        try {
-          cookies = await getPromCookies();
-        } catch (e) {
-          promError = 'Не вдалося увійти на prom.ua: ' + e.message;
+    const npByTtn = new Map(npResults.map(item => [item.ttn, item]));
+    const buffers = [];
+    let cookies = null;
+    const autoLogin = process.env.PROM_AUTO_LOGIN === '1';
+    if (autoLogin && entries.some(e => e.carrier === 'prom')) {
+      try { cookies = await getPromCookies(); }
+      catch (_) { messages.push('Не вдалося увійти в Prom.ua. Використайте запасні посилання.'); }
+    }
+    for (const entry of entries) {
+      if (entry.carrier === 'np') {
+        const item = npByTtn.get(entry.ttn);
+        if (item?.buffer) buffers.push(item.buffer);
+      } else if (entry.carrier === 'rozetka') {
+        if (!ROZETKA_API_TOKEN) {
+          messages.push('Не встановлено ключ Rozetka Delivery: ' + entry.ttns.join(', '));
+          continue;
         }
-      }
-      for (const item of promOrdersToFetch) {
-        let buf = null;
+        const labels = await fetchRozetkaLabelsBulk(entry.ttns);
+        if (labels.ok) {
+          try { buffers.push(await loadPdf(labels.buffer)); }
+          catch (_) { messages.push('Rozetka Delivery повернула некоректний PDF для: ' + entry.ttns.join(', ')); }
+        } else messages.push('Помилка Rozetka Delivery для: ' + entry.ttns.join(', ') + '. ' + labels.error);
+      } else if (entry.carrier === 'prom') {
+        let buffer = null;
         if (cookies) {
           try {
-            let response = await fetchPromSticker(item.promOrderId, item.ttn, cookies);
+            let response = await fetchPromSticker(entry.promOrderId, entry.ttn, cookies);
             if (!isPdfResponse(response)) {
               cookies = await getPromCookies(true);
-              response = await fetchPromSticker(item.promOrderId, item.ttn, cookies);
+              response = await fetchPromSticker(entry.promOrderId, entry.ttn, cookies);
             }
-            if (isPdfResponse(response)) buf = await response.buffer();
-          } catch (e) {
-            promError = promError || ('Помилка отримання етикетки з prom.ua: ' + e.message);
-          }
+            if (isPdfResponse(response)) buffer = await loadPdf(await response.buffer());
+          } catch (_) { /* Запасне посилання замість пропуску етикетки. */ }
         }
-        if (buf) {
-          promBuffers.push(buf);
-        } else {
-          promLinks.push({ sdId: item.sdId, ttn: item.ttn, url: promStickerUrl(item.promOrderId, item.ttn) });
-        }
-      }
-      if (promBuffers.length === 1) promBuffer = promBuffers[0];
-      else if (promBuffers.length > 1) promBuffer = await mergePdfBuffers(promBuffers);
-      if (promLinks.length && !promError && autoLogin) {
-        promError = 'prom.ua не віддав етикетку для: ' + promLinks.map((l) => l.ttn).join(', ');
+        if (buffer) buffers.push(buffer);
+        else promLinks.push({ sdId: entry.sdId, ttn: entry.ttn, url: promStickerUrl(entry.promOrderId, entry.ttn) });
       }
     }
-
     let pdfBase64 = '';
-    const partsToMerge = [npBuffer, rozetkaBuffer, promBuffer].filter(Boolean);
-    if (partsToMerge.length === 1) {
-      pdfBase64 = partsToMerge[0].toString('base64');
-    } else if (partsToMerge.length > 1) {
-      const finalBuffer = await mergePdfBuffers(partsToMerge);
-      pdfBase64 = finalBuffer.toString('base64');
-    }
-
-    const messages = [];
-    if (manualCarrierOrders.length) {
-      messages.push('Ці замовлення потрібно роздрукувати вручну в кабінеті перевізника: ' + manualCarrierOrders.join(', '));
-    }
-    if (rozetkaError) {
-      messages.push(`ПОМИЛКА Rozetka Delivery: ` + rozetkaError);
-    }
-    if (promError) {
-      messages.push('ПОМИЛКА Rozetka Delivery (Prom.ua): ' + promError + ' Запасні посилання — у жовтому блоці над таблицею.');
-    }
-
-    res.json({ pdfBase64, promLinks, manualMessage: messages.join(' ') });
+    if (buffers.length === 1) pdfBase64 = buffers[0].toString('base64');
+    else if (buffers.length > 1) pdfBase64 = (await mergePdfBuffers(buffers)).toString('base64');
+    if (manualCarrierOrders.length) messages.push('Потрібно перевірити або роздрукувати вручну: ' + manualCarrierOrders.join(', '));
+    const npReport = npResults.map(({ ttn, accountName, error }) => ({ ttn, accountName, error }));
+    res.json({ pdfBase64, promLinks, npReport, manualMessage: messages.join('\n') });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Помилка сервера при друку ТТН: ' + err.message });
+    // Ключі й службові URL не потрапляють у відповідь або логи.
+    console.error('Помилка друку ТТН:', err.code || err.name);
+    res.status(500).json({ error: 'Не вдалося підготувати PDF для друку ТТН.' });
   }
 });
 
