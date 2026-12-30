@@ -462,12 +462,14 @@ async function openSettingsModal() {
   document.getElementById('settingsModalOverlay').classList.add('active');
   settingsBusy(true);
   settingsMessage('Завантаження…');
+  refreshRozetkaSettings();
   try { await refreshNpAccounts(); settingsMessage(''); }
   catch (e) { settingsMessage(e.message, true); }
   finally { settingsBusy(false); }
 }
 function closeSettingsModal() {
   document.getElementById('npKeyInput').value = '';
+  document.getElementById('rozetkaKeyInput').value = '';
   document.getElementById('settingsModalOverlay').classList.remove('active');
 }
 async function saveSettings() {
@@ -497,4 +499,59 @@ async function deleteNpAccount() {
     settingsMessage(res.message);
   } catch (e) { settingsMessage(e.message, true); }
   finally { settingsBusy(false); }
+}
+
+  
+// ===== Rozetka Delivery =====
+function rozetkaSettingsMessage(text, error = false) {
+  const msg = document.getElementById('rozetkaSettingsMsg');
+  msg.textContent = text;
+  msg.style.color = error ? '#c0392b' : '#23764b';
+}
+function renderRozetkaConfig(config) {
+  document.getElementById('rozetkaKeyStatus').textContent = config.configured
+    ? (config.source === 'environment' ? 'Встановлено через Render' : 'Збережено на сайті')
+    : 'Не встановлено';
+  document.getElementById('rozetkaDeleteBtn').hidden = config.source !== 'site';
+}
+function rozetkaBusy(busy) {
+  ['rozetkaSaveBtn', 'rozetkaDeleteBtn', 'rozetkaKeyInput'].forEach(id => {
+    document.getElementById(id).disabled = busy;
+  });
+}
+async function refreshRozetkaSettings() {
+  rozetkaBusy(true);
+  document.getElementById('rozetkaKeyStatus').textContent = 'Завантаження…';
+  document.getElementById('rozetkaDeleteBtn').hidden = true;
+  rozetkaSettingsMessage('');
+  try { renderRozetkaConfig(await api('/orders/settings/rozetka')); }
+  catch (e) {
+    document.getElementById('rozetkaKeyStatus').textContent = 'Не вдалося перевірити';
+    rozetkaSettingsMessage(e.message, true);
+  } finally { rozetkaBusy(false); }
+}
+async function saveRozetkaKey() {
+  const input = document.getElementById('rozetkaKeyInput');
+  const apiKey = input.value.trim();
+  if (!apiKey) { rozetkaSettingsMessage('Вставте API-ключ Rozetka Delivery.', true); return; }
+  rozetkaBusy(true);
+  rozetkaSettingsMessage('Зберігаю…');
+  try {
+    const config = await api('/orders/settings/rozetka', { method: 'PUT', body: JSON.stringify({ apiKey }) });
+    input.value = '';
+    renderRozetkaConfig(config);
+    rozetkaSettingsMessage(config.message);
+  } catch (e) { rozetkaSettingsMessage(e.message, true); }
+  finally { rozetkaBusy(false); }
+}
+async function deleteRozetkaKey() {
+  if (!confirm('Видалити збережений на сайті ключ Rozetka Delivery? Друк може бути недоступний.')) return;
+  rozetkaBusy(true);
+  try {
+    const config = await api('/orders/settings/rozetka', { method: 'DELETE' });
+    document.getElementById('rozetkaKeyInput').value = '';
+    renderRozetkaConfig(config);
+    rozetkaSettingsMessage(config.message);
+  } catch (e) { rozetkaSettingsMessage(e.message, true); }
+  finally { rozetkaBusy(false); }
 }
