@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - fix/ci-render-autodeploy
+      - deploy/ekvator-ttn
   pull_request:
     branches: [main]
   workflow_dispatch:
