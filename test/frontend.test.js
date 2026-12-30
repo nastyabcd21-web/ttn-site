@@ -13,7 +13,7 @@ test('browser: login, order list, account add/edit/delete and multi-account prin
   const js = readFileSync(path.join(__dirname, '../public/app.js'));
   const pdf = await PDFDocument.create(); pdf.addPage();
   const pdfBase64 = Buffer.from(await pdf.save()).toString('base64');
-  let accounts = [{id:'old',name:'Основний',keyMasked:'••••1234'}], printRequest;
+  let accounts = [{id:'old',name:'Основний',keyMasked:'••••1234'}], printRequest, rzToken='';
   const orders = [
     {sdId:'1',lastName:'Тест',firstName:'Клієнт',products:[{name:'<b>Товар</b>',qty:1}],sum:100,ttn:'20450000000001',carrier:'novaposhta',carrierLabel:'Нова пошта',status:'3'},
     {sdId:'2',lastName:'Другий',firstName:'Клієнт',products:[{name:'Килимок',qty:1}],sum:200,ttn:'20450000000002',carrier:'novaposhta',carrierLabel:'Нова пошта',status:'3'}
@@ -28,6 +28,11 @@ test('browser: login, order list, account add/edit/delete and multi-account prin
     if(url.pathname==='/api/auth/login')return json({name:'Тест',token:'test'});
     if(url.pathname==='/api/orders') return json(orders);
     if(url.pathname==='/api/orders/settings') return json({accounts});
+    if(url.pathname==='/api/orders/settings/rozetka'){
+      if(req.method==='PUT'){rzToken=data.apiKey;return json({configured:true,source:'site',message:'Ключ збережено.'});}
+      if(req.method==='DELETE'){rzToken='';return json({configured:false,source:'none',message:'Ключ видалено.'});}
+      return json({configured:!!rzToken,source:rzToken?'site':'none'});
+    }
     if(url.pathname==='/api/orders/settings/novaposhta' && req.method==='POST'){
       const account={id:'new',name:data.name,keyMasked:'••••9876'};accounts.push(account);return json({account,message:'Кабінет додано.'},201);
     }
@@ -68,6 +73,12 @@ test('browser: login, order list, account add/edit/delete and multi-account prin
     await page.locator('#npSaveBtn').click();
     await page.waitForFunction(()=>document.getElementById('settingsMsg').textContent==='Кабінет оновлено.');
     assert.ok((await page.locator('#npPrintAccount').textContent()).includes('Другий кабінет'));
+    await page.waitForFunction(()=>document.getElementById('rozetkaKeyStatus').textContent==='Не встановлено');
+    await page.locator('#rozetkaKeyInput').fill('fake-rozetka-token');
+    await page.locator('#rozetkaSaveBtn').click();
+    await page.waitForFunction(()=>document.getElementById('rozetkaKeyStatus').textContent==='Збережено на сайті');
+    assert.equal(rzToken,'fake-rozetka-token');
+    assert.equal(await page.locator('#rozetkaKeyInput').inputValue(),'');
     await page.getByRole('button',{name:'Закрити',exact:true}).click();
     await page.locator('#selectAllCheckbox').check();
     assert.ok((await page.locator('#orderStats').textContent()).includes('Відмічено: 2'));
@@ -78,6 +89,10 @@ test('browser: login, order list, account add/edit/delete and multi-account prin
     assert.ok((await page.locator('#npPrintReport').textContent()).includes('Не надруковано: 1'));
     assert.ok((await page.locator('#npPrintReport').textContent()).includes('Тестова помилка'));
     await page.locator('#settingsBtn').click();
+    await page.waitForFunction(()=>document.getElementById('rozetkaKeyStatus').textContent==='Збережено на сайті');
+    await page.locator('#rozetkaDeleteBtn').click();
+    await page.waitForFunction(()=>document.getElementById('rozetkaKeyStatus').textContent==='Не встановлено');
+    assert.equal(rzToken,'');
     await page.locator('#npAccountEdit').selectOption('new');
     await page.locator('#npDeleteBtn').click();
     await page.waitForFunction(()=>document.getElementById('settingsMsg').textContent==='Кабінет видалено.');
